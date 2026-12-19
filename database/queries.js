@@ -278,3 +278,31 @@ export function getStudentDetail(db, { lessonId, studentNo, ownerSession }) {
   const row = db.prepare(`${DETAIL_SELECT} AND a.student_no = ?`).get(lessonId, studentNo) ?? fail('not_found')
   return detailsFor(db, [row])[0]
 }
+
+// Yalnızca taslak ders, yalnızca sahibi tarafından güncellenir; verilmeyen alanlar korunur.
+export function updateLesson(db, { lessonId, ownerSession, text, levels }) {
+  const lesson = ownLesson(db, lessonId, ownerSession)
+  if (lesson.status !== 'draft') fail('already_published')
+  if (text === undefined && levels === undefined) fail('invalid_lesson')
+  if (text !== undefined && !filled(text)) fail('invalid_lesson')
+  if (levels !== undefined) {
+    if (levels === null || typeof levels !== 'object' || Array.isArray(levels)) fail('invalid_lesson')
+    if (!LEVELS.some(l => levels[l] !== undefined)) fail('invalid_lesson')
+    if (LEVELS.some(l => levels[l] !== undefined && typeof levels[l] !== 'string')) fail('invalid_lesson')
+  }
+  const current = JSON.parse(lesson.levels_json)
+  const nextText = text !== undefined ? text : lesson.approved_text
+  const nextLevels = Object.fromEntries(
+    LEVELS.map(l => [l, levels !== undefined && levels[l] !== undefined ? levels[l] : current[l]])
+  )
+  db.prepare('UPDATE lessons SET approved_text = ?, levels_json = ? WHERE id = ?')
+    .run(nextText, JSON.stringify(nextLevels), lesson.id)
+  return { id: lesson.id, text: nextText, levels: nextLevels, source: lesson.source, status: lesson.status }
+}
+
+// Herkese açık hafif sorgu: yalnızca kimlik, başlık ve durum.
+export function getPublicLesson(db, { lessonId }) {
+  if (!filled(lessonId)) fail('not_found')
+  const lesson = findLesson(db, lessonId)
+  return { id: lesson.id, title: lessonTitle(lesson.approved_text), status: lesson.status }
+}
