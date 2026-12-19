@@ -1,0 +1,11 @@
+{
+  "name": "biltag-hackathon-v2",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "node --watch backend/server.js",
+    "start": "node backend/server.js",
+    "test": "node --test"
+  }
+}
