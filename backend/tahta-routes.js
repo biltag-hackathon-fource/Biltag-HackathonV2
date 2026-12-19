@@ -47,7 +47,8 @@ const ERRORS = {
   mime_mismatch: [415, 'Görselin türü bildirilen türle uyuşmuyor.'],
   unsupported_media_type: [415, 'İçerik türü desteklenmiyor.'],
   no_fraction_sum: [422, 'Metinde kesir toplamı bulunamadı.'],
-  conflicting_sums: [422, 'Metindeki toplamlar birbiriyle çelişiyor.']
+  conflicting_sums: [422, 'Metindeki toplamlar birbiriyle çelişiyor.'],
+  wrong_result: [422, 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin.']
 }
 
 class ApiError extends Error {
