@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Ders ve konu seçin, tahta içeriğinizi üç farklı öğrenme düzeyine uyarlayın ve öğrencilerinizin bireysel ilerlemesini takip edin.">
+  <title>Öğretmen Tahtası | Tek Tahta, Farklı Öğrenme</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#ana-icerik">Ana içeriğe geç</a>
+
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="./index.html" aria-label="Tek Tahta, Farklı Öğrenme ana sayfası">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="26" height="19" rx="3"></rect>
+            <path d="M16 23v5M10 28h12M8 17v-3M16 17V9M24 17v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-text">Tek Tahta, Farklı Öğrenme</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Ana menü">
+        <a href="./index.html" aria-current="page">Öğretmen Tahtası</a>
+        <a id="student-link" href="./ogrenci.html">Öğrenci Ekranı</a>
+        <a id="summary-link" href="./sinif-ozeti.html">Sınıf Özeti</a>
+      </nav>
+
+      <span id="mode-badge" class="mode-badge">Örnek Veri Modu</span>
+    </div>
+  </header>
+
+  <main id="ana-icerik" class="container stack" tabindex="-1">
+    <section class="page-hero" aria-labelledby="page-title">
+      <h1 id="page-title">Öğretmen Tahtası</h1>
+      <p class="muted">
+        Tek bir tahta içeriğinden üç farklı düzeyde ders hazırlayın.
+        Her öğrencinin kendi hızında öğrenmesine yardımcı olun.
+      </p>
+    </section>
+
+    <ol class="stepper" aria-label="Ders hazırlama adımları">
+      <li id="step-1" class="step is-active" aria-current="step">Tahta İçeriği</li>
+      <li id="step-2" class="step">Üç Düzey</li>
+      <li id="step-3" class="step">Yayımla ve Paylaş</li>
+    </ol>
+
+    <noscript>
+      <div class="alert alert-warning" role="alert">
+        Ders hazırlamak ve yayımlamak için tarayıcınızda JavaScript'i etkinleştirin.
+      </div>
+    </noscript>
+
+    <div id="status-alert" class="alert alert-info hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="error-alert" class="alert alert-danger hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
+    <section class="card stack" aria-labelledby="content-title">
+      <div class="card-header">
+        <div class="stack">
+          <h2 id="content-title" class="section-title">1. Ders, Konu ve Tahta İçeriği</h2>
+          <p class="muted">
+            Kayıtlı bir konu seçin veya yeni bir konu oluşturun.
+            Tahtanın fotoğrafını yükleyin ya da içeriği doğrudan yazın.
+          </p>
+        </div>
+        <span id="source-badge" class="badge badge-neutral" aria-live="polite" aria-atomic="true">Öğretmen metni</span>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-field">
+          <label class="form-label" for="subject-select">Ders</label>
+          <select id="subject-select" class="select" name="subject" required>
+            <option value="Matematik" selected>Matematik</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label" for="lesson-select">Konu</label>
+          <select id="lesson-select" class="select" name="lesson" aria-describedby="lesson-select-help">
+            <option value="new">Yeni konu oluştur</option>
+          </select>
+          <p id="lesson-select-help" class="form-hint">
+            Kayıtlı bir konuyu açabilir veya yeni bir ders hazırlayabilirsiniz.
+          </p>
+        </div>
+      </div>
+
+      <div id="busy-banner" class="loading-banner hidden" role="status" aria-live="polite" aria-atomic="true">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="busy-text">Tahta okunuyor… İşlem 1 ila 40 saniye sürebilir.</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="stack">
+          <div class="form-field">
+            <span id="upload-label" class="form-label">Tahta fotoğrafı</span>
+
+            <label id="upload-zone" class="upload-zone" for="board-image-input">
+              <input
+                id="board-image-input"
+                class="sr-only"
+                type="file"
+                accept="image/*"
+                aria-labelledby="upload-label"
+                aria-describedby="upload-instructions upload-help"
+              >
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 16V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"></path>
+              </svg>
+              <strong id="upload-instructions">Fotoğrafı buraya sürükleyip bırakın</strong>
+              <span id="upload-help" class="muted">
+                veya cihazınızdan bir görsel seçmek için tıklayın.
+              </span>
+            </label>
+          </div>
+
+          <img
+            id="upload-preview"
+            class="upload-preview hidden"
+            alt="Yüklenen tahta fotoğrafının ön izlemesi"
+          >
+
+          <div class="actions-row">
+            <button id="extract-btn" class="btn btn-secondary" type="button" aria-controls="board-text review-warning" disabled>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8h10M7 12h10M7 16h6"></path>
+              </svg>
+              Fotoğraftan Metin Çıkar
+            </button>
+
+            <button id="clear-image-btn" class="btn btn-ghost btn-sm" type="button" aria-controls="upload-preview" disabled>
+              Fotoğrafı Kaldır
+            </button>
+          </div>
+
+          <p class="form-hint">
+            Daha iyi sonuç almak için tahtanın tamamını gösteren, net ve iyi aydınlatılmış bir fotoğraf seçin.
+          </p>
+        </div>
+
+        <div class="stack">
+          <div class="form-field">
+            <label class="form-label" for="board-text">Tahta metni</label>
+            <textarea
+              id="board-text"
+              class="textarea"
+              name="boardText"
+              rows="8"
+              placeholder="Örneğin 1/2 + 1/4 işlemini ve açıklamanızı buraya yazın."
+              aria-describedby="board-text-help review-warning sample-warning"
+              required
+            >Farklı paydalı kesirleri toplama: 1/2 + 1/4</textarea>
+            <p id="board-text-help" class="form-hint">
+              Fotoğraftan çıkarılan metni kontrol edip düzenleyebilirsiniz.
+              Metinde tek bir kesir toplama işlemi bırakın.
+            </p>
+          </div>
+
+          <div id="review-warning" class="alert alert-warning hidden" role="alert" aria-atomic="true">
+            Metni kontrol edin veya elle yazın
+          </div>
+
+          <div id="sample-warning" class="alert alert-info hidden" role="status" aria-live="polite" aria-atomic="true">
+            Hazır örnek her zaman 1/2 + 1/4 işlemini anlatır; tahtaya yazdığınız işlemden farklı olabilir.
+          </div>
+
+          <div class="actions-row">
+            <button id="load-demo-btn" class="btn btn-secondary" type="button" aria-controls="board-text source-badge sample-warning">
+              Hazır Örneği Yükle
+            </button>
+
+            <button id="generate-btn" class="btn btn-primary" type="button" aria-controls="levels-grid">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"></path>
+              </svg>
+              3 Düzey Oluştur
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card stack" aria-labelledby="levels-title">
+      <div class="card-header">
+        <div class="stack">
+          <h2 id="levels-title" class="section-title">2. Üç Düzey</h2>
+          <p class="muted">
+            Oluşturulan anlatımları inceleyin ve öğrencilerinizin ihtiyaçlarına göre düzenleyin.
+            Yayımlamadan önce üç düzeyin de hazır olduğundan emin olun.
+          </p>
+        </div>
+      </div>
+
+      <div id="levels-error" class="alert alert-danger hidden" role="alert" aria-atomic="true">
+        Yayımlamak için eksik düzeyleri tamamlayın.
+      </div>
+
+      <div id="levels-grid" class="grid-3">
+        <article class="level-card level-card-basic stack" aria-labelledby="basic-title">
+          <div class="card-header">
+            <h3 id="basic-title" class="badge badge-basic">Temel</h3>
+            <span id="state-basic" class="badge badge-warning" aria-live="polite">Eksik</span>
+          </div>
+
+          <p id="basic-description" class="muted">
+            Sade bir dil, somut örnekler ve adım adım açıklamalarla temel kavramları pekiştirir.
+          </p>
+
+          <div class="form-field">
+            <label class="form-label" for="level-basic">Temel düzey anlatımı</label>
+            <textarea
+              id="level-basic"
+              class="textarea"
+              name="basic"
+              rows="12"
+              placeholder="Temel düzey anlatımı burada görünecek."
+              aria-describedby="basic-description count-basic"
+              required
+            ></textarea>
+          </div>
+
+          <div class="actions-row">
+            <span id="count-basic" class="muted">0 karakter</span>
+          </div>
+        </article>
+
+        <article class="level-card level-card-standard stack" aria-labelledby="standard-title">
+          <div class="card-header">
+            <h3 id="standard-title" class="badge badge-standard">Standart</h3>
+            <span id="state-standard" class="badge badge-warning" aria-live="polite">Eksik</span>
+          </div>
+
+          <p id="standard-description" class="muted">
+            Sınıf düzeyine uygun açıklamalar ve çözümlü örneklerle konunun uygulanmasını destekler.
+          </p>
+
+          <div class="form-field">
+            <label class="form-label" for="level-standard">Standart düzey anlatımı</label>
+            <textarea
+              id="level-standard"
+              class="textarea"
+              name="standard"
+              rows="12"
+              placeholder="Standart düzey anlatımı burada görünecek."
+              aria-describedby="standard-description count-standard"
+              required
+            ></textarea>
+          </div>
+
+          <div class="actions-row">
+            <span id="count-standard" class="muted">0 karakter</span>
+          </div>
+        </article>
+
+        <article class="level-card level-card-advanced stack" aria-labelledby="advanced-title">
+          <div class="card-header">
+            <h3 id="advanced-title" class="badge badge-advanced">İleri</h3>
+            <span id="state-advanced" class="badge badge-warning" aria-live="polite">Eksik</span>
+          </div>
+
+          <p id="advanced-description" class="muted">
+            Neden-sonuç ilişkileri, farklı çözüm yolları ve düşündürücü sorularla öğrenmeyi derinleştirir.
+          </p>
+
+          <div class="form-field">
+            <label class="form-label" for="level-advanced">İleri düzey anlatımı</label>
+            <textarea
+              id="level-advanced"
+              class="textarea"
+              name="advanced"
+              rows="12"
+              placeholder="İleri düzey anlatımı burada görünecek."
+              aria-describedby="advanced-description count-advanced"
+              required
+            ></textarea>
+          </div>
+
+          <div class="actions-row">
+            <span id="count-advanced" class="muted">0 karakter</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="card stack" aria-labelledby="publish-title">
+      <div class="card-header">
+        <div class="stack">
+          <h2 id="publish-title" class="section-title">3. Yayımla ve Paylaş</h2>
+          <p class="muted">
+            Üç düzeyi kontrol ettikten sonra dersi yayımlayın ve öğrenci bağlantılarını paylaşın.
+          </p>
+        </div>
+        <span id="lesson-status-badge" class="badge badge-draft" aria-live="polite" aria-atomic="true">Taslak</span>
+      </div>
+
+      <div class="actions-row">
+        <button id="publish-btn" class="btn btn-primary" type="button" aria-controls="share-panel" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"></path>
+          </svg>
+          Dersi Yayımla
+        </button>
+      </div>
+
+      <div id="share-panel" class="stack hidden">
+        <div class="alert alert-success" role="status" aria-live="polite">
+          Ders yayımlandı. Öğrencilerinizle uygun düzeyin bağlantısını veya genel ders bağlantısını paylaşabilirsiniz.
+        </div>
+
+        <div class="stack">
+          <h3 id="share-title" class="section-title">Öğrenci bağlantıları</h3>
+          <p class="muted">
+            Bağlantıyı kopyalayarak paylaşabilir veya dersi öğrenci gözüyle inceleyebilirsiniz.
+          </p>
+        </div>
+
+        <div id="share-grid" class="share-grid" aria-labelledby="share-title">
+          <article class="share-card stack" data-level="basic" aria-labelledby="share-basic-title">
+            <h4 id="share-basic-title" class="badge badge-basic">Temel</h4>
+            <p class="muted">Adım adım anlatıma doğrudan erişim.</p>
+
+            <a id="share-basic" class="share-url" href="./ogrenci.html?level=basic">./ogrenci.html?level=basic</a>
+
+            <div class="actions-row">
+              <button class="btn btn-secondary btn-sm" type="button" data-copy="basic" aria-label="Temel düzey bağlantısını kopyala">
+                Bağlantıyı Kopyala
+              </button>
+              <a id="open-basic" class="btn btn-ghost btn-sm" data-open="basic" href="./ogrenci.html?level=basic" target="_blank" rel="noopener noreferrer" aria-label="Temel düzeyi öğrenci gözüyle yeni sekmede aç">
+                Öğrenci Gözüyle Aç
+              </a>
+            </div>
+          </article>
+
+          <article class="share-card stack" data-level="standard" aria-labelledby="share-standard-title">
+            <h4 id="share-standard-title" class="badge badge-standard">Standart</h4>
+            <p class="muted">Standart düzey anlatımına doğrudan erişim.</p>
+
+            <a id="share-standard" class="share-url" href="./ogrenci.html?level=standard">./ogrenci.html?level=standard</a>
+
+            <div class="actions-row">
+              <button class="btn btn-secondary btn-sm" type="button" data-copy="standard" aria-label="Standart düzey bağlantısını kopyala">
+                Bağlantıyı Kopyala
+              </button>
+              <a id="open-standard" class="btn btn-ghost btn-sm" data-open="standard" href="./ogrenci.html?level=standard" target="_blank" rel="noopener noreferrer" aria-label="Standart düzeyi öğrenci gözüyle yeni sekmede aç">
+                Öğrenci Gözüyle Aç
+              </a>
+            </div>
+          </article>
+
+          <article class="share-card stack" data-level="advanced" aria-labelledby="share-advanced-title">
+            <h4 id="share-advanced-title" class="badge badge-advanced">İleri</h4>
+            <p class="muted">İleri düzey anlatımına doğrudan erişim.</p>
+
+            <a id="share-advanced" class="share-url" href="./ogrenci.html?level=advanced">./ogrenci.html?level=advanced</a>
+
+            <div class="actions-row">
+              <button class="btn btn-secondary btn-sm" type="button" data-copy="advanced" aria-label="İleri düzey bağlantısını kopyala">
+                Bağlantıyı Kopyala
+              </button>
+              <a id="open-advanced" class="btn btn-ghost btn-sm" data-open="advanced" href="./ogrenci.html?level=advanced" target="_blank" rel="noopener noreferrer" aria-label="İleri düzeyi öğrenci gözüyle yeni sekmede aç">
+                Öğrenci Gözüyle Aç
+              </a>
+            </div>
+          </article>
+
+          <article class="share-card stack" data-level="general" aria-labelledby="share-general-title">
+            <h4 id="share-general-title" class="badge badge-neutral">Genel Bağlantı</h4>
+            <p class="muted">Öğrenciler kendilerine uygun düzeyi seçebilir.</p>
+
+            <a id="share-general" class="share-url" href="./ogrenci.html">./ogrenci.html</a>
+
+            <div class="actions-row">
+              <button class="btn btn-secondary btn-sm" type="button" data-copy="general" aria-label="Genel ders bağlantısını kopyala">
+                Bağlantıyı Kopyala
+              </button>
+              <a id="open-general" class="btn btn-ghost btn-sm" data-open="general" href="./ogrenci.html" target="_blank" rel="noopener noreferrer" aria-label="Genel ders bağlantısını öğrenci gözüyle yeni sekmede aç">
+                Öğrenci Gözüyle Aç
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <div class="actions-row">
+          <a id="summary-cta" class="btn btn-primary" href="./sinif-ozeti.html">
+            Sınıf Özetini Gör
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14M12 5l7 7-7 7"></path>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container stack">
+      <p><strong>Tek Tahta, Farklı Öğrenme</strong></p>
+      <p class="muted">
+        Öğrenci numarası ve adı yalnızca ders içi bireysel ilerleme takibi amacıyla öğretmen raporunda görüntülenir.
+      </p>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module">
+    if (
+      'serviceWorker' in navigator &&
+      (location.protocol === 'http:' || location.protocol === 'https:')
+    ) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((error) => {
+          console.warn('Servis çalışanı kaydedilemedi.', error);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
