@@ -3,7 +3,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import * as defaultAi from './tahta-ai.js'
 import { TahtaAiError, areLevelsValid, assertBoardResults, parseOperation } from './tahta-ai.js'
-import { MAX_IMAGE_BYTES, TahtaImageError, decodeBase64Image, validateImage } from './tahta-image.js'
+import { MAX_IMAGE_BYTES, TahtaImageError, decodeBase64Image, prepareBoardImage } from './tahta-image.js'
 import {
   TahtaDataError,
   createLesson,
@@ -44,6 +44,7 @@ const ERRORS = {
   incomplete_levels: [409, 'Üç düzey de dolu olmadan ders yayımlanamaz.'],
   student_mismatch: [409, 'Öğrenci numarası ile isim uyuşmuyor.'],
   already_published: [409, 'Yayımlanmış ders düzenlenemez.'],
+  image_too_small: [400, 'Görsel çok küçük, okunabilir bir tahta fotoğrafı yükleyin.'],
   image_too_large: [413, 'Görsel çok büyük.'],
   payload_too_large: [413, 'İstek gövdesi çok büyük.'],
   unsupported_image_format: [415, 'Görsel biçimi desteklenmiyor.'],
@@ -234,16 +235,23 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       let image
       if (type === 'application/json') {
         const body = await readJson(req, { limit: BOARD_JSON_LIMIT })
-        image = decodeBase64Image(body.image, { declaredMimeType: body.mimeType ?? null })
+        const decoded = decodeBase64Image(body.image, { declaredMimeType: body.mimeType ?? null })
+        image = await prepareBoardImage(decoded.bytes, { declaredMimeType: decoded.mimeType })
       } else if (RAW_IMAGE_TYPES.has(type)) {
-        const bytes = await readBuffer(req, MAX_IMAGE_BYTES, 'image_too_large')
-        image = validateImage(bytes, { declaredMimeType: type })
+        const raw = await readBuffer(req, MAX_IMAGE_BYTES, 'image_too_large')
+        image = await prepareBoardImage(raw, { declaredMimeType: type })
       } else {
         fail('unsupported_media_type')
       }
-      const { bytes, mimeType, byteLength } = image
-      const result = await readBoard({ bytes, mimeType })
-      ok(res, { text: result.text, needsReview: result.needsReview, mimeType, byteLength })
+      const board = await readBoard({ bytes: image.bytes, mimeType: image.mimeType })
+      ok(res, {
+        text: typeof board?.text === 'string' ? board.text : '',
+        needsReview: Boolean(board?.needsReview),
+        mimeType: image.mimeType,
+        byteLength: image.byteLength,
+        width: image.width,
+        height: image.height
+      })
     }
   })
 
