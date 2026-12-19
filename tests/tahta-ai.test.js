@@ -252,6 +252,43 @@ test('bir modelin kotası dolarsa diğer modele geçilir', async () => {
   assert.equal(sentBody(reading, 1).model, 'gemini-helium')
 })
 
+test('kotası dolan anahtardan sıradakine geçilir, sonuncudan başa dönülür', async () => {
+  const quota = new Response('', { status: 429 })
+  const answer = reply(modelLevels)
+  const fetchMock = useModel(quota, answer, answer, quota, answer)
+  process.env.GEMINI_API_KEY = 'birinci, ikinci'
+  for (let request = 0; request < 3; request++) {
+    assert.equal((await generateLevels(sample.text)).source, 'model')
+  }
+  assert.deepEqual(
+    fetchMock.mock.calls.map(call => call.arguments[1].headers.Authorization),
+    ['Bearer birinci', 'Bearer ikinci', 'Bearer ikinci', 'Bearer ikinci', 'Bearer birinci']
+  )
+  assert.ok(fetchMock.mock.calls.every((_, call) => sentBody(fetchMock, call).model === 'gemini-helium'))
+})
+
+test('geçersiz anahtarda takılı kalınmaz, çalışan anahtara dönülür', async () => {
+  const quota = new Response('', { status: 429 })
+  const invalid = new Response('', { status: 400 })
+  const answer = reply(modelLevels)
+  const fetchMock = useModel(quota, invalid, answer, answer)
+  process.env.GEMINI_API_KEY = 'iyi,bozuk'
+  for (let request = 0; request < 2; request++) {
+    assert.equal((await generateLevels(sample.text)).source, 'model')
+  }
+  assert.deepEqual(
+    fetchMock.mock.calls.map(call => call.arguments[1].headers.Authorization),
+    ['Bearer iyi', 'Bearer bozuk', 'Bearer iyi', 'Bearer iyi']
+  )
+})
+
+test('bütün anahtarların kotası dolarsa istek sonlanır ve hazır örneğe düşülür', async () => {
+  const fetchMock = useModel(new Response('', { status: 429 }))
+  process.env.GEMINI_API_KEY = 'birinci,ikinci'
+  assert.equal((await generateLevels(sample.text)).source, 'sample')
+  assert.equal(fetchMock.mock.callCount(), 4)
+})
+
 test('okuma sırasında servis kesilirse elle girişe düşülür', async () => {
   for (const failure of [new TypeError('fetch failed'), new Response('', { status: 500 }), reply({ lines: 'x' }), reply(null)]) {
     useModel(failure)

@@ -276,22 +276,36 @@ function describeBoard(text, operation) {
   ].join('\n\n')
 }
 
+let activeKey = 0
+
+async function fetchWithKeys(body) {
+  const keys = process.env.GEMINI_API_KEY.split(',').map(key => key.trim()).filter(Boolean)
+  const start = activeKey
+  let response
+  for (let offset = 0; offset < keys.length; offset++) {
+    const index = (start + offset) % keys.length
+    response = await fetch(GEMINI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keys[index]}` },
+      body,
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    })
+    if (response.ok) break
+    activeKey = (index + 1) % keys.length
+  }
+  return response
+}
+
 async function askGemini(model, messages, schema) {
-  const response = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.GEMINI_API_KEY}`
-    },
-    body: JSON.stringify({
+  const response = await fetchWithKeys(
+    JSON.stringify({
       model,
       messages,
       response_format: { type: 'json_schema', json_schema: { name: 'cevap', schema } },
       reasoning_effort: 'minimal',
       max_tokens: MAX_OUTPUT_TOKENS
-    }),
-    signal: AbortSignal.timeout(TIMEOUT_MS)
-  })
+    })
+  )
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return JSON.parse((await response.json()).choices[0].message.content)
 }
