@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { openDatabase } from '../database/store.js'
+import { seedSampleLesson } from '../database/seed.js'
 import {
   createLesson, publishLesson, openAttempt, submitAttempt, getSummary
 } from '../database/queries.js'
@@ -200,4 +201,44 @@ test('eksik düzey veya boş içerik yayımlanamaz; yalnızca sahibi yayımlar',
   assert.deepEqual(publishLesson(db, { lessonId: ok.id, ownerSession: OWNER }),
     { id: ok.id, levels: ['basic', 'standard', 'advanced'] })
   assert.throws(() => createLesson(db, { ownerSession: OWNER, text: '  ', levels: sample.levels }), code('invalid_lesson'))
+})
+
+test('hazır örnek ders etiketli ve yayımlanmış olarak yüklenir', () => {
+  const db = openDatabase()
+  const lesson = seedSampleLesson(db, { ownerSession: OWNER })
+  assert.equal(lesson.source, 'sample')
+  assert.deepEqual(lesson.levels, sample.levels)
+  const row = db.prepare('SELECT * FROM lessons WHERE id = ?').get(lesson.id)
+  assert.equal(row.status, 'published')
+  assert.equal(row.approved_text, sample.text)
+  assert.equal(row.owner_session, OWNER)
+  const stored = JSON.stringify(row)
+  for (const word of ['answer', 'serverOnly', 'attempts', 'expected']) assert.ok(!stored.includes(word), `${word} derse yazıldı`)
+})
+
+test('hazır örnek dersle model olmadan teslim yapılır ve özet beklenen sonucu verir', () => {
+  const db = openDatabase()
+  const { id: lessonId } = seedSampleLesson(db, { ownerSession: OWNER })
+  const [first, second] = sample.attempts
+  submitAs(db, lessonId, 'ogrenci-a', first.level, first.answers)
+  submitAs(db, lessonId, 'ogrenci-b', second.level, second.answers)
+  submitAs(db, lessonId, 'ogrenci-b', second.level, second.answers)
+  const summary = getSummary(db, { lessonId, ownerSession: OWNER })
+  assert.equal(summary.completed, sample.expected.completed)
+  assert.deepEqual(Object.fromEntries(summary.objectives.map(o => [o.id, o.percent])), sample.expected.objectives)
+})
+
+test('hazır örnek her çağrıda yeni bir ders açar', () => {
+  const db = openDatabase()
+  const one = seedSampleLesson(db, { ownerSession: OWNER })
+  const two = seedSampleLesson(db, { ownerSession: OWNER })
+  assert.notEqual(one.id, two.id)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM lessons WHERE status = 'published'").get().n, 2)
+})
+
+test('hazır örnek öğretmen oturumu olmadan yüklenmez', () => {
+  const db = openDatabase()
+  assert.throws(() => seedSampleLesson(db, { ownerSession: '' }), code('invalid_lesson'))
+  assert.throws(() => seedSampleLesson(db, {}), code('invalid_lesson'))
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lessons').get().n, 0)
 })
