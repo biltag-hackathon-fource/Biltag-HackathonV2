@@ -125,6 +125,18 @@ test('aynı numara farklı isimle gelirse reddedilir ve deneme açılmaz', () =>
   }))
 })
 
+test('sayı olarak gelen öğrenci numarası metne çevrilir ve aynı öğrenci sayılır', () => {
+  const { db, lessonId } = publishedLesson()
+  const asNumber = openAttempt(db, { lessonId, studentNo: 1001, name: nameOf('1001'), level: 'basic' })
+  const asText = open(db, lessonId, '1001')
+  assert.equal(asNumber.attemptId, asText.attemptId)
+  assert.equal(db.prepare('SELECT student_no FROM students').get().student_no, '1001')
+  assert.equal(submitAttempt(db, { attemptId: asNumber.attemptId, studentNo: 1001, answers: ALL_RIGHT }).score, 3)
+  assert.equal(submitAttempt(db, { attemptId: asNumber.attemptId, studentNo: '1001', answers: ALL_RIGHT }).score, 3)
+  assert.equal(getStudentDetail(db, { lessonId, studentNo: 1001, ownerSession: OWNER }).studentNo, '1001')
+  assert.throws(() => submitAttempt(db, { attemptId: asNumber.attemptId, studentNo: 1002, answers: ALL_RIGHT }), code('forbidden'))
+})
+
 test('geçersiz numara veya isim reddedilir, hiçbir kayıt yapılmaz', () => {
   const { db, lessonId } = publishedLesson()
   const bad = [
@@ -132,7 +144,11 @@ test('geçersiz numara veya isim reddedilir, hiçbir kayıt yapılmaz', () => {
     { studentNo: '12a4', name: 'Deneme Öğrenci' },
     { studentNo: ' 1001', name: 'Deneme Öğrenci' },
     { studentNo: '1234567890123', name: 'Deneme Öğrenci' },
-    { studentNo: 1001, name: 'Deneme Öğrenci' },
+    { studentNo: -5, name: 'Deneme Öğrenci' },
+    { studentNo: 10.5, name: 'Deneme Öğrenci' },
+    { studentNo: NaN, name: 'Deneme Öğrenci' },
+    { studentNo: 1234567890123, name: 'Deneme Öğrenci' },
+    { studentNo: true, name: 'Deneme Öğrenci' },
     { studentNo: '1001', name: '' },
     { studentNo: '1001', name: 'A' },
     { studentNo: '1001', name: 'x'.repeat(61) },
@@ -453,7 +469,7 @@ test('öğrenci detayı yetki ve doğrulama kontrolleri', () => {
     for (const ownerSession of ['baska-oturum', '', undefined])
       assert.throws(() => fn(db, { ...args, lessonId, ownerSession }), code('forbidden'))
   }
-  for (const studentNo of ['', '12a4', ' 1001', '1234567890123', 1001, undefined])
+  for (const studentNo of ['', '12a4', ' 1001', '1234567890123', -1001, 10.5, undefined])
     assert.throws(() => getStudentDetail(db, { lessonId, studentNo, ownerSession: OWNER }), code('invalid_student'))
   assert.throws(() => getStudentDetail(db, { lessonId, studentNo: '777', ownerSession: OWNER }), code('not_found'))
 })

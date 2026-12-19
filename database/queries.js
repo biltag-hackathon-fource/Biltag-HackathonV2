@@ -53,11 +53,17 @@ export function publishLesson(db, { lessonId, ownerSession }) {
 }
 
 // Öğrenci numarası yalnızca rakam (1–12 hane); isim (ad soyad) 2–60 karakter.
+// Numara sayı olarak da gelebilir (JSON'da 1001); metne çevrilir. Sayıda baştaki sıfırlar kaybolur.
 const STUDENT_NO = /^[0-9]{1,12}$/
 
+// Geçerliyse metin olarak numarayı, değilse null döner.
+function normalizeStudentNo(studentNo) {
+  const text = Number.isSafeInteger(studentNo) && studentNo >= 0 ? String(studentNo) : studentNo
+  return typeof text === 'string' && STUDENT_NO.test(text) ? text : null
+}
+
 function checkStudentNo(studentNo) {
-  if (typeof studentNo !== 'string' || !STUDENT_NO.test(studentNo)) fail('invalid_student')
-  return studentNo
+  return normalizeStudentNo(studentNo) ?? fail('invalid_student')
 }
 
 function cleanName(name) {
@@ -80,9 +86,9 @@ function ensureStudent(db, studentNo, name) {
 }
 
 // Ders ve öğrenci numarası çifti için tek deneme: yoksa açar, varsa aynısını (ilk düzeyiyle) döner.
-export function openAttempt(db, { lessonId, studentNo, name, level }) {
+export function openAttempt(db, { lessonId, studentNo: rawStudentNo, name, level }) {
   if (!LEVELS.includes(level)) fail('invalid_level')
-  checkStudentNo(studentNo)
+  const studentNo = checkStudentNo(rawStudentNo)
   const cleanedName = cleanName(name)
   const lesson = findLesson(db, lessonId)
   if (lesson.status !== 'published') fail('not_published')
@@ -108,7 +114,7 @@ export function openAttempt(db, { lessonId, studentNo, name, level }) {
 export function submitAttempt(db, { attemptId, studentNo, answers }) {
   return transaction(db, () => {
     const attempt = db.prepare('SELECT * FROM attempts WHERE id = ?').get(attemptId) ?? fail('not_found')
-    if (attempt.student_no !== studentNo) fail('forbidden')
+    if (attempt.student_no !== normalizeStudentNo(studentNo)) fail('forbidden')
     if (attempt.submitted_at) return studentResult(attempt.answers_json)
 
     let graded
@@ -274,7 +280,7 @@ export function getStudentDetails(db, { lessonId, ownerSession }) {
 
 export function getStudentDetail(db, { lessonId, studentNo, ownerSession }) {
   ownLesson(db, lessonId, ownerSession)
-  checkStudentNo(studentNo)
-  const row = db.prepare(`${DETAIL_SELECT} AND a.student_no = ?`).get(lessonId, studentNo) ?? fail('not_found')
+  const no = checkStudentNo(studentNo)
+  const row = db.prepare(`${DETAIL_SELECT} AND a.student_no = ?`).get(lessonId, no) ?? fail('not_found')
   return detailsFor(db, [row])[0]
 }
