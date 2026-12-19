@@ -1,0 +1,528 @@
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { openDatabase } from '../database/store.js'
+import { createLesson } from '../database/queries.js'
+import { createAppServer } from '../backend/server.js'
+import { SESSION_COOKIE_NAME } from '../backend/tahta-routes.js'
+import { MAX_IMAGE_BYTES } from '../backend/tahta-image.js'
+
+const sample = JSON.parse(readFileSync(new URL('../docs/tek-tahta.json', import.meta.url), 'utf8'))
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+const WEBP_BYTES = Buffer.from([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
+  0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20
+])
+const SVG_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8')
+
+function collectKeys(value, keys = new Set()) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectKeys(item, keys)
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, nested] of Object.entries(value)) {
+      keys.add(key)
+      collectKeys(nested, keys)
+    }
+  }
+  return keys
+}
+
+function assertNoForbiddenKeys(payload, forbiddenKeys) {
+  const found = collectKeys(payload)
+  for (const key of forbiddenKeys) {
+    assert.equal(found.has(key), false, `Yanıtta gizli alan sızdı: ${key}`)
+  }
+}
+
+async function startTestServer({ ai } = {}) {
+  const db = openDatabase(':memory:')
+  const frontendDir = await mkdtemp(path.join(tmpdir(), 'tahta-static-'))
+  await writeFile(path.join(frontendDir, 'index.html'), '<!doctype html><html><body>Tek Tahta</body></html>', 'utf8')
+  await writeFile(path.join(frontendDir, 'app.js'), 'console.log("tahta");', 'utf8')
+  await writeFile(path.join(frontendDir, '.env'), 'SECRET=1234', 'utf8')
+
+  const server = createAppServer({
+    db,
+    sessionSecret: 'test-secret',
+    frontendDir,
+    ai
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const baseUrl = `http://127.0.0.1:${port}`
+
+  const cleanup = async () => {
+    await new Promise((resolve) => server.close(resolve))
+    db.close()
+    await rm(frontendDir, { recursive: true, force: true })
+  }
+
+  return { db, server, baseUrl, frontendDir, cleanup }
+}
+
+async function request(baseUrl, urlPath, { method = 'GET', headers = {}, body, cookie } = {}) {
+  const reqHeaders = { ...headers }
+  if (cookie) reqHeaders.Cookie = cookie
+
+  let payload = body
+  if (body !== undefined && typeof body === 'object' && !(body instanceof Uint8Array) && !Buffer.isBuffer(body)) {
+    payload = JSON.stringify(body)
+    if (!reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
+      reqHeaders['Content-Type'] = 'application/json'
+    }
+  }
+
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method,
+    headers: reqHeaders,
+    body: payload
+  })
+
+  const text = await res.text()
+  let json = null
+  const contentType = res.headers.get('content-type') ?? ''
+  if (contentType.includes('application/json') && text.length > 0) {
+    json = JSON.parse(text)
+  }
+
+  return { res, status: res.status, headers: res.headers, text, json }
+}
+
+async function createTeacherCookie(baseUrl) {
+  const { res, status, json } = await request(baseUrl, '/api/session', { method: 'POST' })
+  assert.equal(status, 201)
+  assert.deepEqual(json, { active: true })
+  const setCookie = res.headers.get('set-cookie')
+  assert.ok(setCookie, 'Set-Cookie başlığı bekleniyor')
+  assert.match(setCookie, new RegExp(`^${SESSION_COOKIE_NAME}=[^;]+`))
+  assert.match(setCookie, /\bHttpOnly\b/i)
+  return setCookie.split(';', 1)[0]
+}
+
+describe('HTTP API ve Statik Sunucu', () => {
+  let ctx
+
+  beforeEach(async () => {
+    ctx = await startTestServer({
+      ai: {
+        readBoard: async ({ bytes, mimeType }) => ({
+          text: `okunan:${mimeType}:${bytes.byteLength}`,
+          needsReview: false
+        })
+      }
+    })
+  })
+
+  afterEach(async () => {
+    if (ctx) {
+      await ctx.cleanup()
+      ctx = null
+    }
+  })
+
+  describe('Öğretmen oturumu (/api/session)', () => {
+    it('oturum açar, kontrol eder, tahrif edilmiş çerezi reddeder ve siler', async () => {
+      const initial = await request(ctx.baseUrl, '/api/session')
+      assert.equal(initial.status, 200)
+      assert.deepEqual(initial.json, { active: false })
+      assert.equal(initial.headers.get('cache-control'), 'no-store')
+      assert.equal(initial.headers.get('x-content-type-options'), 'nosniff')
+
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+
+      const active = await request(ctx.baseUrl, '/api/session', { cookie })
+      assert.equal(active.status, 200)
+      assert.deepEqual(active.json, { active: true })
+
+      const repeatPost = await request(ctx.baseUrl, '/api/session', { method: 'POST', cookie })
+      assert.equal(repeatPost.status, 200)
+      assert.deepEqual(repeatPost.json, { active: true })
+
+      const tamperedCookie = `${cookie.slice(0, -2)}xx`
+      const tamperedSession = await request(ctx.baseUrl, '/api/session', { cookie: tamperedCookie })
+      assert.equal(tamperedSession.status, 200)
+      assert.deepEqual(tamperedSession.json, { active: false })
+
+      const forged = await request(ctx.baseUrl, '/api/lessons', {
+        cookie: `${SESSION_COOKIE_NAME}=00000000-0000-0000-0000-000000000000.forged`
+      })
+      assert.equal(forged.status, 401)
+      assert.equal(forged.json.code, 'unauthorized')
+
+      const deleted = await request(ctx.baseUrl, '/api/session', { method: 'DELETE', cookie })
+      assert.equal(deleted.status, 200)
+      assert.deepEqual(deleted.json, { active: false })
+      assert.match(deleted.headers.get('set-cookie') ?? '', /Max-Age=0/i)
+    })
+  })
+
+  describe('Tahta görseli okuma (POST /api/board/read)', () => {
+    it('yetkisiz isteği 401 ile reddeder', async () => {
+      const res = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/png' },
+        body: PNG_BYTES
+      })
+      assert.equal(res.status, 401)
+      assert.equal(res.json.code, 'unauthorized')
+    })
+
+    it('ham PNG, JPEG ve WebP görsellerini kabul eder', async () => {
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+
+      for (const [contentType, bytes, expectedMime] of [
+        ['image/png', PNG_BYTES, 'image/png'],
+        ['image/jpeg', JPEG_BYTES, 'image/jpeg'],
+        ['image/webp', WEBP_BYTES, 'image/webp'],
+        ['application/octet-stream', PNG_BYTES, 'image/png']
+      ]) {
+        const res = await request(ctx.baseUrl, '/api/board/read', {
+          method: 'POST',
+          cookie,
+          headers: { 'Content-Type': contentType },
+          body: bytes
+        })
+        assert.equal(res.status, 200)
+        assert.equal(res.json.mimeType, expectedMime)
+        assert.equal(res.json.byteLength, bytes.byteLength)
+        assert.equal(res.json.needsReview, false)
+        assert.equal(res.json.text, `okunan:${expectedMime}:${bytes.byteLength}`)
+      }
+    })
+
+    it('JSON Base64 ve Data URL görsellerini kabul eder', async () => {
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+
+      const rawB64 = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        body: { image: PNG_BYTES.toString('base64') }
+      })
+      assert.equal(rawB64.status, 200)
+      assert.equal(rawB64.json.mimeType, 'image/png')
+
+      const dataUrl = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        body: {
+          image: `data:image/jpeg;base64,${JPEG_BYTES.toString('base64')}`,
+          mimeType: 'image/jpeg'
+        }
+      })
+      assert.equal(dataUrl.status, 200)
+      assert.equal(dataUrl.json.mimeType, 'image/jpeg')
+    })
+
+    it('boş, 5 MB üzeri, desteklenmeyen format ve MIME uyuşmazlığını reddeder', async () => {
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+
+      const empty = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'image/png' },
+        body: Buffer.alloc(0)
+      })
+      assert.equal(empty.status, 400)
+      assert.equal(empty.json.code, 'empty_image')
+
+      const oversized = Buffer.concat([PNG_BYTES, Buffer.alloc(MAX_IMAGE_BYTES + 1 - PNG_BYTES.length)])
+      const tooLarge = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'image/png' },
+        body: oversized
+      })
+      assert.equal(tooLarge.status, 413)
+      assert.equal(tooLarge.json.code, 'image_too_large')
+
+      const svg = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'image/png' },
+        body: SVG_BYTES
+      })
+      assert.equal(svg.status, 415)
+      assert.equal(svg.json.code, 'unsupported_image_format')
+
+      const unsupportedType = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'text/plain' },
+        body: 'merhaba'
+      })
+      assert.equal(unsupportedType.status, 415)
+      assert.equal(unsupportedType.json.code, 'unsupported_media_type')
+
+      const mismatch = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: PNG_BYTES
+      })
+      assert.equal(mismatch.status, 415)
+      assert.equal(mismatch.json.code, 'mime_mismatch')
+    })
+  })
+
+  describe('Ders oluşturma, listeleme, izolasyon ve yayımlama', () => {
+    it('ders oluşturma, konu dışı metin reddi, hazır örnek ve yayımlama akışını doğrular', async () => {
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+
+      const offTopic = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie,
+        body: { text: 'Bugün hava çok güzel' }
+      })
+      assert.equal(offTopic.status, 422)
+      assert.equal(offTopic.json.code, 'no_fraction_sum')
+
+      const created = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie,
+        body: { text: sample.text }
+      })
+      assert.equal(created.status, 201)
+      assert.equal(created.json.status, 'draft')
+      assert.ok(created.json.id)
+      assert.deepEqual(Object.keys(created.json.levels).sort(), ['advanced', 'basic', 'standard'])
+
+      const published = await request(ctx.baseUrl, `/api/lessons/${created.json.id}/publish`, {
+        method: 'POST',
+        cookie
+      })
+      assert.equal(published.status, 200)
+      assert.equal(published.json.status, 'published')
+      assert.deepEqual(published.json.levels, ['basic', 'standard', 'advanced'])
+
+      const sampled = await request(ctx.baseUrl, '/api/lessons/sample', {
+        method: 'POST',
+        cookie
+      })
+      assert.equal(sampled.status, 201)
+      assert.equal(sampled.json.source, 'sample')
+      assert.equal(sampled.json.status, 'published')
+
+      // Eksik düzeyli ders yayımlanamaz
+      const ownerSession = cookie.split('=')[1].split('.')[0]
+      const incomplete = createLesson(ctx.db, {
+        ownerSession,
+        text: '1/2 + 1/4',
+        levels: { basic: 'basit', standard: '', advanced: 'ileri' },
+        source: 'manual'
+      })
+      const incompletePub = await request(ctx.baseUrl, `/api/lessons/${incomplete.id}/publish`, {
+        method: 'POST',
+        cookie
+      })
+      assert.equal(incompletePub.status, 409)
+      assert.equal(incompletePub.json.code, 'incomplete_levels')
+    })
+
+    it('öğretmen ders listesi ve tekil ders erişiminde oturum izolasyonu uygular', async () => {
+      const cookieA = await createTeacherCookie(ctx.baseUrl)
+      const cookieB = await createTeacherCookie(ctx.baseUrl)
+
+      const lessonA = await request(ctx.baseUrl, '/api/lessons/sample', { method: 'POST', cookie: cookieA })
+      const lessonB = await request(ctx.baseUrl, '/api/lessons/sample', { method: 'POST', cookie: cookieB })
+      assert.equal(lessonA.status, 201)
+      assert.equal(lessonB.status, 201)
+
+      const listA = await request(ctx.baseUrl, '/api/lessons', { cookie: cookieA })
+      assert.equal(listA.status, 200)
+      assert.equal(listA.json.lessons.length, 1)
+      assert.equal(listA.json.lessons[0].id, lessonA.json.id)
+
+      const forbiddenGet = await request(ctx.baseUrl, `/api/lessons/${lessonA.json.id}`, { cookie: cookieB })
+      assert.equal(forbiddenGet.status, 403)
+      assert.equal(forbiddenGet.json.code, 'forbidden')
+
+      const ownGet = await request(ctx.baseUrl, `/api/lessons/${lessonA.json.id}`, { cookie: cookieA })
+      assert.equal(ownGet.status, 200)
+      assert.equal(ownGet.json.id, lessonA.json.id)
+
+      const missing = await request(ctx.baseUrl, '/api/lessons/olmayan-ders', { cookie: cookieA })
+      assert.equal(missing.status, 404)
+      assert.equal(missing.json.code, 'not_found')
+    })
+  })
+
+  describe('Öğrenci denemeleri, özet, detaylar ve gizlilik', () => {
+    it('deneme açma, yenileme, çakışma, çift teslim idempotentliği, özet ve detayları doğrular', async () => {
+      const teacherA = await createTeacherCookie(ctx.baseUrl)
+      const teacherB = await createTeacherCookie(ctx.baseUrl)
+
+      // Taslak derste deneme açılamaz
+      const draft = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie: teacherA,
+        body: { text: sample.text }
+      })
+      const draftAttempt = await request(ctx.baseUrl, `/api/lessons/${draft.json.id}/attempts`, {
+        method: 'POST',
+        body: { studentNo: '1001', name: 'Deneme Öğrenci 1001', level: 'basic' }
+      })
+      assert.equal(draftAttempt.status, 409)
+      assert.equal(draftAttempt.json.code, 'not_published')
+
+      // Yayımlanmış örnek ders
+      const lesson = await request(ctx.baseUrl, '/api/lessons/sample', { method: 'POST', cookie: teacherA })
+      const lessonId = lesson.json.id
+
+      const open1 = await request(ctx.baseUrl, `/api/lessons/${lessonId}/attempts`, {
+        method: 'POST',
+        body: { studentNo: '1001', name: 'Deneme Öğrenci 1001', level: 'basic' }
+      })
+      assert.equal(open1.status, 200)
+      assert.equal(open1.json.level, 'basic')
+      assert.equal(open1.json.result, null)
+      assertNoForbiddenKeys(open1.json, ['answer', 'objective', 'serverOnly', 'correct', 'support'])
+
+      // Yenilemede aynı deneme gelir (düzey değişse bile)
+      const reopen1 = await request(ctx.baseUrl, `/api/lessons/${lessonId}/attempts`, {
+        method: 'POST',
+        body: { studentNo: '1001', name: 'Deneme Öğrenci 1001', level: 'advanced' }
+      })
+      assert.equal(reopen1.status, 200)
+      assert.equal(reopen1.json.attemptId, open1.json.attemptId)
+      assert.equal(reopen1.json.level, 'basic')
+
+      // Numara-isim çakışması -> 409 student_mismatch
+      const mismatch = await request(ctx.baseUrl, `/api/lessons/${lessonId}/attempts`, {
+        method: 'POST',
+        body: { studentNo: '1001', name: 'Farklı İsim', level: 'basic' }
+      })
+      assert.equal(mismatch.status, 409)
+      assert.equal(mismatch.json.code, 'student_mismatch')
+
+      // Başka öğrenci numarasıyla teslim reddedilir -> 403
+      const wrongStudentSubmit = await request(ctx.baseUrl, `/api/attempts/${open1.json.attemptId}/submit`, {
+        method: 'POST',
+        body: { studentNo: '1002', answers: sample.attempts[0].answers }
+      })
+      assert.equal(wrongStudentSubmit.status, 403)
+      assert.equal(wrongStudentSubmit.json.code, 'forbidden')
+
+      // İlk teslim ve çift teslim idempotentliği
+      const submit1 = await request(ctx.baseUrl, `/api/attempts/${open1.json.attemptId}/submit`, {
+        method: 'POST',
+        body: { studentNo: '1001', answers: sample.attempts[0].answers }
+      })
+      assert.equal(submit1.status, 200)
+      assert.deepEqual(submit1.json, { score: 3, total: 3, support: null })
+      assertNoForbiddenKeys(submit1.json, ['answer', 'objective', 'serverOnly', 'correct'])
+
+      const submit1Again = await request(ctx.baseUrl, `/api/attempts/${open1.json.attemptId}/submit`, {
+        method: 'POST',
+        body: { studentNo: '1001', answers: { q1: 0, q2: 0, q3: 1 } }
+      })
+      assert.equal(submit1Again.status, 200)
+      assert.deepEqual(submit1Again.json, submit1.json)
+
+      // İkinci öğrenci (q2 yanlış)
+      const open2 = await request(ctx.baseUrl, `/api/lessons/${lessonId}/attempts`, {
+        method: 'POST',
+        body: { studentNo: '1002', name: 'Deneme Öğrenci 1002', level: 'advanced' }
+      })
+      const submit2 = await request(ctx.baseUrl, `/api/attempts/${open2.json.attemptId}/submit`, {
+        method: 'POST',
+        body: { studentNo: '1002', answers: sample.attempts[1].answers }
+      })
+      assert.equal(submit2.status, 200)
+      assert.equal(submit2.json.score, 2)
+      assert.equal(submit2.json.total, 3)
+      assert.equal(submit2.json.support.questionId, 'q2')
+      assertNoForbiddenKeys(submit2.json, ['answer', 'objective', 'serverOnly', 'correct'])
+
+      // Sınıf özeti
+      const summary = await request(ctx.baseUrl, `/api/lessons/${lessonId}/summary`, { cookie: teacherA })
+      assert.equal(summary.status, 200)
+      assert.equal(summary.json.completed, 2)
+      assert.deepEqual(
+        Object.fromEntries(summary.json.objectives.map(o => [o.id, o.percent])),
+        sample.expected.objectives
+      )
+      assert.equal(summary.json.recommendation.id, 'equivalent')
+      assertNoForbiddenKeys(summary.json, ['answer', 'serverOnly', 'owner_session'])
+
+      // Detayları göster: toplu ve tekil
+      const details = await request(ctx.baseUrl, `/api/lessons/${lessonId}/students`, { cookie: teacherA })
+      assert.equal(details.status, 200)
+      assert.equal(details.json.lessonId, lessonId)
+      assert.equal(details.json.completed, 2)
+      assert.deepEqual(details.json.students.map(s => s.studentNo), ['1001', '1002'])
+      assertNoForbiddenKeys(details.json, ['answer', 'serverOnly', 'owner_session'])
+
+      const detail1002 = await request(ctx.baseUrl, `/api/lessons/${lessonId}/students/1002`, { cookie: teacherA })
+      assert.equal(detail1002.status, 200)
+      assert.equal(detail1002.json.studentNo, '1002')
+      assert.equal(detail1002.json.score, 2)
+      assert.deepEqual(detail1002.json.missingObjectives, [
+        { id: 'equivalent', label: 'Eşdeğer kesir oluşturma' }
+      ])
+      assert.equal(detail1002.json.support.questionId, 'q2')
+      assert.equal(detail1002.json.questions.find(q => q.questionId === 'q2').correct, false)
+      assertNoForbiddenKeys(detail1002.json, ['answer', 'serverOnly', 'owner_session'])
+
+      // Yetkisiz ve farklı öğretmen erişimi reddedilir
+      for (const routePath of [
+        `/api/lessons/${lessonId}/summary`,
+        `/api/lessons/${lessonId}/students`,
+        `/api/lessons/${lessonId}/students/1002`
+      ]) {
+        const unauth = await request(ctx.baseUrl, routePath)
+        assert.equal(unauth.status, 401)
+        assert.equal(unauth.json.code, 'unauthorized')
+
+        const other = await request(ctx.baseUrl, routePath, { cookie: teacherB })
+        assert.equal(other.status, 403)
+        assert.equal(other.json.code, 'forbidden')
+      }
+    })
+  })
+
+  describe('Bilinmeyen yollar, metotlar ve statik dosya sunumu', () => {
+    it('bilinmeyen /api yolunu 404, desteklenmeyen metodu 405 ile döndürür', async () => {
+      const notFound = await request(ctx.baseUrl, '/api/bilinmeyen')
+      assert.equal(notFound.status, 404)
+      assert.equal(notFound.json.code, 'not_found')
+
+      const methodNotAllowed = await request(ctx.baseUrl, '/api/session', { method: 'PUT' })
+      assert.equal(methodNotAllowed.status, 405)
+      assert.equal(methodNotAllowed.json.code, 'method_not_allowed')
+      assert.ok(methodNotAllowed.headers.get('allow'))
+    })
+
+    it('statik dosyaları sunar ve path traversal ile gizli dosyaları engeller', async () => {
+      const indexGet = await request(ctx.baseUrl, '/')
+      assert.equal(indexGet.status, 200)
+      assert.match(indexGet.headers.get('content-type') ?? '', /^text\/html/)
+      assert.match(indexGet.text, /Tek Tahta/)
+
+      const indexHead = await request(ctx.baseUrl, '/', { method: 'HEAD' })
+      assert.equal(indexHead.status, 200)
+      assert.equal(indexHead.text, '')
+      assert.equal(
+        Number(indexHead.headers.get('content-length')),
+        Buffer.byteLength(indexGet.text)
+      )
+
+      const jsRes = await request(ctx.baseUrl, '/app.js')
+      assert.equal(jsRes.status, 200)
+      assert.match(jsRes.headers.get('content-type') ?? '', /^text\/javascript/)
+
+      const missing = await request(ctx.baseUrl, '/olmayan.html')
+      assert.equal(missing.status, 404)
+
+      for (const badPath of ['/../package.json', '/%2e%2e/package.json', '/.env']) {
+        const res = await request(ctx.baseUrl, badPath)
+        assert.ok(res.status === 403 || res.status === 404, `${badPath} için 403/404 bekleniyordu, gelen: ${res.status}`)
+      }
+    })
+  })
+})

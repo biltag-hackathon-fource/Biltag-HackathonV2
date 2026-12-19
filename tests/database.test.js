@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { openDatabase } from '../database/store.js'
 import { seedSampleLesson } from '../database/seed.js'
 import {
-  createLesson, publishLesson, openAttempt, submitAttempt, getSummary
+  createLesson, publishLesson, openAttempt, submitAttempt, getSummary,
+  listLessons, getLesson, getStudentDetails, getStudentDetail
 } from '../database/queries.js'
 
 // Testlerde yalnızca uydurma öğrenci numarası ve isim kullanılır.
@@ -308,4 +309,163 @@ test('hazır örnek öğretmen oturumu olmadan yüklenmez', () => {
   assert.throws(() => seedSampleLesson(db, { ownerSession: '' }), code('invalid_lesson'))
   assert.throws(() => seedSampleLesson(db, {}), code('invalid_lesson'))
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lessons').get().n, 0)
+})
+
+// --- Öğretmen paneli sorguları ---
+const leakFree = (...values) => {
+  const json = JSON.stringify(values)
+  for (const word of ['answer', 'serverOnly', 'owner_session']) assert.ok(!json.includes(word), `${word} sızdı`)
+}
+
+test('listLessons boş veya geçersiz oturumda forbidden verir', () => {
+  const db = openDatabase()
+  for (const ownerSession of ['', '   ', undefined, null, 5])
+    assert.throws(() => listLessons(db, { ownerSession }), code('forbidden'))
+})
+
+test('listLessons yalnızca kendi derslerini yeniden eskiye sıralı döner', () => {
+  const db = openDatabase()
+  const make = (ownerSession, text) => createLesson(db, { ownerSession, text, levels: sample.levels }).id
+  const a = make(OWNER, 'Birinci')
+  const b = make(OWNER, 'İkinci')
+  const c = make(OWNER, 'Üçüncü')
+  make('baska-ogretmen', 'Başkasının')
+  db.prepare("UPDATE lessons SET created_at = '2026-01-01T00:00:00.000Z' WHERE id IN (?, ?)").run(a, b)
+  db.prepare("UPDATE lessons SET created_at = '2026-02-01T00:00:00.000Z' WHERE id = ?").run(c)
+  const list = listLessons(db, { ownerSession: OWNER })
+  assert.deepEqual(list.map(l => l.id), [c, b, a])
+  assert.deepEqual(Object.keys(list[0]).sort(),
+    ['completed', 'createdAt', 'id', 'publishedAt', 'source', 'status', 'text', 'title'])
+  assert.deepEqual(listLessons(db, { ownerSession: 'bos-oturum' }), [])
+  leakFree(list)
+})
+
+test('listLessons başlığı ilk dolu satırdır ve 80 karakteri aşınca kırpılır', () => {
+  const db = openDatabase()
+  const make = text => createLesson(db, { ownerSession: OWNER, text, levels: sample.levels }).id
+  const multi = make('\n  \n   İlk dolu satır  \nİkinci satır')
+  const exact = make('x'.repeat(80))
+  const long = make('y'.repeat(81))
+  const byId = Object.fromEntries(listLessons(db, { ownerSession: OWNER }).map(l => [l.id, l]))
+  assert.equal(byId[multi].title, 'İlk dolu satır')
+  assert.equal(byId[multi].text, '\n  \n   İlk dolu satır  \nİkinci satır')
+  assert.equal(byId[exact].title, 'x'.repeat(80))
+  assert.equal(byId[long].title, `${'y'.repeat(79)}\u2026`)
+})
+
+test('listLessons completed yalnızca teslim edilmiş denemeleri sayar', () => {
+  const { db, lessonId } = publishedLesson()
+  open(db, lessonId, '2000')
+  submitAs(db, lessonId, '1001', 'basic', ALL_RIGHT)
+  submitAs(db, lessonId, '1002', 'basic', ALL_RIGHT)
+  const [lesson] = listLessons(db, { ownerSession: OWNER })
+  assert.equal(lesson.completed, 2)
+  assert.equal(lesson.status, 'published')
+  assert.equal(typeof lesson.publishedAt, 'string')
+})
+
+test('getLesson tüm alanları döner ve sahibi dışında reddeder', () => {
+  const { db, lessonId } = publishedLesson()
+  submitAs(db, lessonId, '1001', 'basic', ALL_RIGHT)
+  open(db, lessonId, '1002')
+  const row = db.prepare('SELECT * FROM lessons WHERE id = ?').get(lessonId)
+  const lesson = getLesson(db, { lessonId, ownerSession: OWNER })
+  assert.deepEqual(lesson, {
+    id: lessonId,
+    text: sample.text,
+    levels: sample.levels,
+    source: sample.source,
+    status: 'published',
+    createdAt: row.created_at,
+    publishedAt: row.published_at,
+    completed: 1
+  })
+  leakFree(lesson)
+  assert.throws(() => getLesson(db, { lessonId: 'yok', ownerSession: OWNER }), code('not_found'))
+  for (const ownerSession of ['baska-oturum', '', undefined])
+    assert.throws(() => getLesson(db, { lessonId, ownerSession }), code('forbidden'))
+})
+
+test('getStudentDetails ve getStudentDetail yalnızca teslim edilenleri, numaraya göre sıralı verir', () => {
+  const { db, lessonId } = publishedLesson()
+  for (const no of ['300', '1001', '25']) submitAs(db, lessonId, no, 'basic', ALL_RIGHT)
+  open(db, lessonId, '2000')
+  const details = getStudentDetails(db, { lessonId, ownerSession: OWNER })
+  assert.equal(details.lessonId, lessonId)
+  assert.equal(details.completed, 3)
+  assert.deepEqual(details.students.map(s => s.studentNo), ['25', '300', '1001'])
+  assert.throws(() => getStudentDetail(db, { lessonId, studentNo: '2000', ownerSession: OWNER }), code('not_found'))
+  assert.throws(() => getStudentDetail(db, { lessonId, studentNo: '9999', ownerSession: OWNER }), code('not_found'))
+  const empty = publishedLesson()
+  assert.deepEqual(getStudentDetails(empty.db, { lessonId: empty.lessonId, ownerSession: OWNER }),
+    { lessonId: empty.lessonId, completed: 0, students: [] })
+})
+
+test('StudentDetail yapısı: tam puan ve hatalı öğrenci', () => {
+  const { db, lessonId } = publishedLesson()
+  submitAs(db, lessonId, '1001', 'basic', ALL_RIGHT)
+  submitAs(db, lessonId, '1002', 'advanced', { q1: 1, q2: 0, q3: 0 })
+  const full = getStudentDetail(db, { lessonId, studentNo: '1001', ownerSession: OWNER })
+  const submitted = id => db.prepare('SELECT submitted_at FROM attempts WHERE student_no = ?').get(id).submitted_at
+  assert.equal(full.name, nameOf('1001'))
+  assert.equal(full.level, 'basic')
+  assert.deepEqual([full.score, full.total], [3, 3])
+  assert.equal(full.submittedAt, submitted('1001'))
+  assert.deepEqual(full.missingObjectives, [])
+  assert.equal(full.support, null)
+  assert.deepEqual(full.questions.map(q => q.correct), [true, true, true])
+
+  const wrong = getStudentDetail(db, { lessonId, studentNo: '1002', ownerSession: OWNER })
+  assert.deepEqual(Object.keys(wrong).sort(),
+    ['level', 'missingObjectives', 'name', 'questions', 'score', 'studentNo', 'submittedAt', 'support', 'total'])
+  assert.deepEqual([wrong.studentNo, wrong.level, wrong.score, wrong.total], ['1002', 'advanced', 2, 3])
+  assert.equal(wrong.submittedAt, submitted('1002'))
+  assert.deepEqual(wrong.questions.map(q => q.questionId), sample.questions.map(q => q.id))
+  assert.deepEqual(wrong.questions[0], {
+    questionId: 'q1',
+    text: sample.questions[0].text,
+    selectedIndex: 1,
+    selectedChoice: sample.questions[0].choices[1],
+    objective: { id: 'common', label: 'Ortak payda seçme' },
+    correct: true
+  })
+  assert.deepEqual(wrong.questions[1], {
+    questionId: 'q2',
+    text: sample.questions[1].text,
+    selectedIndex: 0,
+    selectedChoice: sample.questions[1].choices[0],
+    objective: { id: 'equivalent', label: 'Eşdeğer kesir oluşturma' },
+    correct: false
+  })
+  assert.deepEqual(wrong.missingObjectives, [{ id: 'equivalent', label: 'Eşdeğer kesir oluşturma' }])
+  assert.deepEqual(wrong.support, { questionId: 'q2', text: sample.serverOnly.q2.support })
+
+  const all = getStudentDetails(db, { lessonId, ownerSession: OWNER })
+  assert.deepEqual(all.students, [full, wrong])
+})
+
+test('öğrenci detayı yetki ve doğrulama kontrolleri', () => {
+  const { db, lessonId } = publishedLesson()
+  submitAs(db, lessonId, '1001', 'basic', ALL_RIGHT)
+  for (const fn of [getStudentDetails, getStudentDetail]) {
+    const args = { studentNo: '1001' }
+    assert.throws(() => fn(db, { ...args, lessonId: 'yok', ownerSession: OWNER }), code('not_found'))
+    for (const ownerSession of ['baska-oturum', '', undefined])
+      assert.throws(() => fn(db, { ...args, lessonId, ownerSession }), code('forbidden'))
+  }
+  for (const studentNo of ['', '12a4', ' 1001', '1234567890123', 1001, undefined])
+    assert.throws(() => getStudentDetail(db, { lessonId, studentNo, ownerSession: OWNER }), code('invalid_student'))
+  assert.throws(() => getStudentDetail(db, { lessonId, studentNo: '777', ownerSession: OWNER }), code('not_found'))
+})
+
+test('öğretmen sorguları cevap anahtarı, serverOnly ve oturum bilgisi sızdırmaz', () => {
+  const { db, lessonId } = publishedLesson()
+  submitAs(db, lessonId, '1001', 'basic', ALL_RIGHT)
+  submitAs(db, lessonId, '1002', 'advanced', { q1: 0, q2: 0, q3: 1 })
+  leakFree(
+    listLessons(db, { ownerSession: OWNER }),
+    getLesson(db, { lessonId, ownerSession: OWNER }),
+    getStudentDetails(db, { lessonId, ownerSession: OWNER }),
+    getStudentDetail(db, { lessonId, studentNo: '1002', ownerSession: OWNER })
+  )
 })

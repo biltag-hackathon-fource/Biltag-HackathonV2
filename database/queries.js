@@ -173,3 +173,108 @@ export function getSummary(db, { lessonId, ownerSession }) {
     message: `Tekrar önerisi: ${lowest.label}`
   }
 }
+
+// --- Öğretmen paneli sorguları ---
+
+function ownLesson(db, lessonId, ownerSession) {
+  const lesson = findLesson(db, lessonId)
+  if (!filled(ownerSession) || lesson.owner_session !== ownerSession) fail('forbidden')
+  return lesson
+}
+
+function lessonTitle(text) {
+  const line = text.split(/\r?\n/).map(l => l.trim()).find(l => l.length > 0) ?? ''
+  return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line
+}
+
+const COMPLETED_SQL =
+  'SELECT COUNT(*) AS n FROM attempts WHERE lesson_id = ? AND submitted_at IS NOT NULL'
+
+export function listLessons(db, { ownerSession }) {
+  if (!filled(ownerSession)) fail('forbidden')
+  const rows = db.prepare(`
+    SELECT l.id, l.approved_text, l.source, l.status, l.created_at, l.published_at,
+      (SELECT COUNT(*) FROM attempts a WHERE a.lesson_id = l.id AND a.submitted_at IS NOT NULL) AS completed
+    FROM lessons l WHERE l.owner_session = ?
+    ORDER BY l.created_at DESC, l.rowid DESC`).all(ownerSession)
+  return rows.map(r => ({
+    id: r.id,
+    title: lessonTitle(r.approved_text),
+    text: r.approved_text,
+    source: r.source,
+    status: r.status,
+    createdAt: r.created_at,
+    publishedAt: r.published_at,
+    completed: Number(r.completed)
+  }))
+}
+
+export function getLesson(db, { lessonId, ownerSession }) {
+  const lesson = ownLesson(db, lessonId, ownerSession)
+  return {
+    id: lesson.id,
+    text: lesson.approved_text,
+    levels: JSON.parse(lesson.levels_json),
+    source: lesson.source,
+    status: lesson.status,
+    createdAt: lesson.created_at,
+    publishedAt: lesson.published_at,
+    completed: Number(db.prepare(COMPLETED_SQL).get(lessonId).n)
+  }
+}
+
+function buildStudentDetail(row, resultRows) {
+  const answers = JSON.parse(row.answers_json)
+  const byQuestion = new Map(resultRows.map(r => [r.question_id, r]))
+  const labels = new Map(objectives().map(o => [o.id, o.label]))
+  const questions = publicQuestions().map(q => {
+    const result = byQuestion.get(q.id)
+    const selectedIndex = answers[q.id]
+    return {
+      questionId: q.id,
+      text: q.text,
+      selectedIndex,
+      selectedChoice: q.choices[selectedIndex],
+      objective: { id: result.objective, label: labels.get(result.objective) },
+      correct: Boolean(result.correct)
+    }
+  })
+  const wrong = new Set(questions.filter(q => !q.correct).map(q => q.objective.id))
+  return {
+    studentNo: row.student_no,
+    name: row.name,
+    level: row.level,
+    score: row.score,
+    total: row.total,
+    submittedAt: row.submitted_at,
+    questions,
+    missingObjectives: objectives().filter(o => wrong.has(o.id)),
+    support: assess(answers).support
+  }
+}
+
+const DETAIL_SELECT = `
+  SELECT a.id, a.student_no, s.name, a.level, a.score, a.total, a.submitted_at, a.answers_json
+  FROM attempts a JOIN students s ON s.student_no = a.student_no
+  WHERE a.lesson_id = ? AND a.submitted_at IS NOT NULL`
+
+function detailsFor(db, rows) {
+  const results = db.prepare(
+    'SELECT question_id, objective, correct FROM attempt_results WHERE attempt_id = ?'
+  )
+  return rows.map(row => buildStudentDetail(row, results.all(row.id)))
+}
+
+export function getStudentDetails(db, { lessonId, ownerSession }) {
+  ownLesson(db, lessonId, ownerSession)
+  const rows = db.prepare(`${DETAIL_SELECT} ORDER BY CAST(a.student_no AS INTEGER), a.student_no`).all(lessonId)
+  const students = detailsFor(db, rows)
+  return { lessonId, completed: students.length, students }
+}
+
+export function getStudentDetail(db, { lessonId, studentNo, ownerSession }) {
+  ownLesson(db, lessonId, ownerSession)
+  checkStudentNo(studentNo)
+  const row = db.prepare(`${DETAIL_SELECT} AND a.student_no = ?`).get(lessonId, studentNo) ?? fail('not_found')
+  return detailsFor(db, [row])[0]
+}
