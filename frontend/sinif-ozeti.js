@@ -1,9 +1,9 @@
 import {
   API_MODE,
   listLessons,
-  getActiveLesson,
   getSummary,
-  getStudentDetails
+  getStudentDetails,
+  seedSampleLesson
 } from './api.js';
 
 const byId = id => document.getElementById(id);
@@ -12,6 +12,9 @@ const elements = {
   modeBadge: byId('mode-badge'),
   studentLink: byId('student-link'),
   summaryLink: byId('summary-link'),
+  noLessonsCard: byId('no-lessons-card'),
+  seedButton: byId('seed-sample-btn'),
+  lessonCard: byId('lesson-heading').closest('section'),
   lessonTitle: byId('lesson-title'),
   subjectSelect: byId('subject-select'),
   lessonSelect: byId('lesson-select'),
@@ -19,9 +22,6 @@ const elements = {
   lessonWarningMessage: byId('lesson-warning-message'),
   refreshButton: byId('refresh-button'),
   demoControls: byId('demo-controls'),
-  presetButtons: Array.from(
-    document.querySelectorAll('#demo-controls button[data-preset]')
-  ),
   summaryStatus: byId('summary-status'),
   errorAlert: byId('error-alert'),
   errorMessage: byId('error-message'),
@@ -46,24 +46,18 @@ const LEVEL_LABELS = Object.freeze({
   advanced: 'İleri'
 });
 
-const PRESET_LABELS = Object.freeze({
-  live: 'Canlı / Örnek',
-  empty: 'Henüz teslim yok',
-  'all-correct': 'Hepsi doğru',
-  sample: 'Sabit 2 teslim örneği'
-});
-
 const numberFormatter = new Intl.NumberFormat('tr-TR');
 
 let lessons = [];
 let selectedLessonId = null;
-let selectedPreset = 'live';
 let detailsExpanded = false;
-let summaryRequestId = 0;
-let detailsRequestId = 0;
-let catalogRequestId = 0;
 let catalogLoading = false;
 let summaryLoading = false;
+let seedLoading = false;
+let catalogRequestId = 0;
+let summaryRequestId = 0;
+let detailsRequestId = 0;
+let retryAction = null;
 
 function createElement(tagName, className = '', text = null) {
   const element = document.createElement(tagName);
@@ -81,14 +75,23 @@ function createElement(tagName, className = '', text = null) {
 
 function createOption(value, label) {
   const option = createElement('option', '', label);
-  option.value = value;
+  option.value = String(value);
   return option;
 }
 
+function createFlexibleGroup() {
+  const group = createElement('div', 'actions-row');
+  group.style.display = 'flex';
+  group.style.flexWrap = 'wrap';
+  group.style.alignItems = 'center';
+  group.style.gap = '0.75rem';
+  return group;
+}
+
 function formatPercent(value) {
-  return value === null || value === undefined
-    ? '—'
-    : `%${numberFormatter.format(Math.round(value))}`;
+  return Number.isFinite(value)
+    ? `%${numberFormatter.format(Math.round(value))}`
+    : '—';
 }
 
 function calculateAverage(objectives) {
@@ -96,11 +99,25 @@ function calculateAverage(objectives) {
   let total = 0;
 
   for (const objective of objectives) {
-    correct += objective.correct;
-    total += objective.total;
+    correct += Number(objective.correct) || 0;
+    total += Number(objective.total) || 0;
   }
 
   return total > 0 ? Math.round((correct * 100) / total) : null;
+}
+
+function getObjectivePercent(objective) {
+  const total = Number(objective.total) || 0;
+
+  if (total <= 0) {
+    return null;
+  }
+
+  const value = Number.isFinite(objective.percent)
+    ? objective.percent
+    : ((Number(objective.correct) || 0) * 100) / total;
+
+  return Math.max(0, Math.min(100, value));
 }
 
 function getLessonSubject(lesson) {
@@ -115,12 +132,20 @@ function getSelectedLesson() {
   return lessons.find(lesson => lesson.id === selectedLessonId);
 }
 
+function getErrorMessage(error, fallback) {
+  return typeof error?.message === 'string' && error.message.trim()
+    ? error.message
+    : fallback;
+}
+
 function updateLessonLinks(lessonId) {
   const studentUrl = new URL('./ogrenci.html', window.location.href);
   const summaryUrl = new URL('./sinif-ozeti.html', window.location.href);
 
-  studentUrl.searchParams.set('lesson', lessonId);
-  summaryUrl.searchParams.set('lesson', lessonId);
+  if (lessonId !== null && lessonId !== undefined) {
+    studentUrl.searchParams.set('lesson', String(lessonId));
+    summaryUrl.searchParams.set('lesson', String(lessonId));
+  }
 
   elements.studentLink.href = studentUrl.href;
   elements.summaryLink.href = summaryUrl.href;
@@ -129,24 +154,30 @@ function updateLessonLinks(lessonId) {
 function updateLessonUrl(lessonId) {
   const url = new URL(window.location.href);
 
-  if (url.searchParams.get('lesson') === lessonId) {
-    return;
+  if (lessonId === null || lessonId === undefined) {
+    url.searchParams.delete('lesson');
+  } else {
+    url.searchParams.set('lesson', String(lessonId));
   }
 
-  url.searchParams.set('lesson', lessonId);
+  if (url.href === window.location.href) {
+    return;
+  }
 
   try {
     window.history.replaceState(window.history.state, '', url.href);
   } catch {
-    // Yerel dosya önizlemelerinde tarayıcı URL değişikliğini engelleyebilir.
+    // Yerel dosya önizlemelerinde URL değişikliği engellenebilir.
   }
 }
 
 function renderLessonWarning(show) {
-  elements.lessonWarningMessage.textContent =
-    'İstenen konu bulunamadı. Varsayılan konu görüntüleniyor.';
-
   elements.lessonWarning.hidden = !show;
+
+  if (show) {
+    elements.lessonWarningMessage.textContent =
+      'Bağlantıdaki ders bulunamadı. Kayıtlı derslerinizden biri gösteriliyor.';
+  }
 }
 
 function renderSubjectOptions(selectedSubject) {
@@ -175,83 +206,77 @@ function renderLessonOptions(subject, lessonId) {
     fragment.append(createOption(lesson.id, getLessonTitle(lesson)));
   }
 
-  if (matchingLessons.length === 0) {
-    const option = createOption('', 'Henüz konu bulunmuyor');
-    option.disabled = true;
-    option.selected = true;
-    fragment.append(option);
-  }
-
   elements.lessonSelect.replaceChildren(fragment);
-
-  if (matchingLessons.some(lesson => lesson.id === lessonId)) {
-    elements.lessonSelect.value = lessonId;
-  } else if (matchingLessons.length > 0) {
-    elements.lessonSelect.value = matchingLessons[0].id;
-  }
-
-  elements.lessonSelect.disabled =
-    catalogLoading || matchingLessons.length === 0;
+  elements.lessonSelect.value = String(lessonId);
 }
 
 function renderSelectedLesson(lesson) {
   const subject = getLessonSubject(lesson);
-  const title = getLessonTitle(lesson);
 
-  elements.subjectSelect.value = subject;
+  elements.lessonTitle.textContent =
+    `${subject} · ${getLessonTitle(lesson)}`;
+
+  renderSubjectOptions(subject);
   renderLessonOptions(subject, lesson.id);
-
-  elements.lessonTitle.textContent = `${subject} · ${title}`;
-
   updateLessonLinks(lesson.id);
   updateLessonUrl(lesson.id);
 }
 
-function updatePresetButtons() {
-  for (const button of elements.presetButtons) {
-    const active = button.dataset.preset === selectedPreset;
-
-    button.classList.toggle('is-active', active);
-    button.setAttribute('aria-pressed', String(active));
-    button.disabled = catalogLoading || !selectedLessonId;
-  }
-}
-
 function updateLoadingState() {
-  const loading = catalogLoading || summaryLoading;
+  const busy = catalogLoading || summaryLoading || seedLoading;
+  const hasLesson = selectedLessonId !== null;
 
-  elements.loadingAlert.hidden = !loading;
-  elements.summaryContent.setAttribute('aria-busy', String(loading));
-
-  elements.refreshButton.disabled = loading;
-  elements.retryButton.disabled = loading;
-
+  elements.loadingAlert.hidden = !busy;
   elements.subjectSelect.disabled =
-    catalogLoading || lessons.length === 0;
+    catalogLoading || seedLoading || lessons.length === 0;
 
   elements.lessonSelect.disabled =
-    catalogLoading || !selectedLessonId;
+    catalogLoading || seedLoading || lessons.length === 0;
 
-  elements.toggleDetailsButton.disabled =
-    loading || !selectedLessonId;
+  elements.refreshButton.disabled = busy || !hasLesson;
+  elements.retryButton.disabled = busy;
+  elements.seedButton.disabled = busy;
+  elements.toggleDetailsButton.disabled = busy || !hasLesson;
 
-  updatePresetButtons();
+  elements.summaryContent.setAttribute('aria-busy', String(busy));
+  elements.noLessonsCard.setAttribute('aria-busy', String(seedLoading));
+  elements.seedButton.setAttribute('aria-busy', String(seedLoading));
 }
 
 function hideError() {
   elements.errorAlert.hidden = true;
   elements.errorMessage.textContent = '';
+  retryAction = null;
 }
 
-function showError(error) {
-  const message = error instanceof Error && error.message
-    ? error.message
-    : 'Sınıf özeti yüklenemedi. Lütfen tekrar deneyin.';
+function showError(error, action, fallback) {
+  const message = getErrorMessage(error, fallback);
 
+  retryAction = action;
   elements.errorMessage.textContent = message;
   elements.errorAlert.hidden = false;
+  elements.summaryStatus.textContent = message;
+}
+
+function renderEmptyCatalog() {
+  selectedLessonId = null;
+  summaryRequestId += 1;
+  summaryLoading = false;
+
+  setDetailsExpanded(false);
+
+  elements.lessonCard.hidden = true;
+  elements.noLessonsCard.hidden = false;
   elements.summaryContent.hidden = true;
-  elements.summaryStatus.textContent = 'Sınıf özeti yüklenemedi.';
+  elements.subjectSelect.replaceChildren();
+  elements.lessonSelect.replaceChildren();
+  elements.objectiveList.replaceChildren();
+  elements.lessonTitle.textContent = 'Henüz kayıtlı ders yok.';
+  elements.summaryStatus.textContent = 'Henüz kayıtlı ders yok.';
+
+  renderLessonWarning(false);
+  updateLessonLinks(null);
+  updateLessonUrl(null);
 }
 
 function renderMetrics(summary) {
@@ -272,11 +297,7 @@ function renderMetrics(summary) {
 }
 
 function renderRecommendation(summary) {
-  const {
-    completed,
-    recommendation,
-    message
-  } = summary;
+  const { completed, recommendation, message, objectives } = summary;
 
   if (completed === 0) {
     elements.banner.className = 'alert alert-info';
@@ -295,7 +316,7 @@ function renderRecommendation(summary) {
       message || 'Tekrar gerekmiyor';
 
     elements.recommendationDescription.textContent =
-      'Teslim edilen çalışmalarda tüm sorular doğru yanıtlandı. Bir sonraki konuya geçebilirsiniz.';
+      'Mevcut sonuçlara göre tekrar önerilen bir kazanım bulunmuyor.';
 
     return;
   }
@@ -304,7 +325,7 @@ function renderRecommendation(summary) {
   elements.recommendationTitle.textContent =
     message || `Tekrar önerisi: ${recommendation.label}`;
 
-  const objective = summary.objectives.find(
+  const objective = objectives.find(
     entry => entry.id === recommendation.id
   );
 
@@ -312,7 +333,7 @@ function renderRecommendation(summary) {
     elements.recommendationDescription.textContent =
       `Bu kazanımda ${numberFormatter.format(objective.total)} yanıttan ` +
       `${numberFormatter.format(objective.correct)} tanesi doğru ` +
-      `(${formatPercent(objective.percent)}). ` +
+      `(${formatPercent(getObjectivePercent(objective))}). ` +
       'Bir sonraki derste bu kazanıma yönelik kısa bir tekrar yapabilirsiniz.';
   } else {
     elements.recommendationDescription.textContent =
@@ -323,10 +344,8 @@ function renderRecommendation(summary) {
 function createProgressBar(objective, isRecommended) {
   const track = createElement('div', 'progress-track');
   const fill = createElement('div', 'progress-fill');
-
-  const value = Number.isFinite(objective.percent)
-    ? Math.max(0, Math.min(100, objective.percent))
-    : 0;
+  const percent = getObjectivePercent(objective);
+  const value = percent ?? 0;
 
   track.setAttribute('role', 'progressbar');
   track.setAttribute('aria-label', `${objective.label} başarı oranı`);
@@ -336,7 +355,7 @@ function createProgressBar(objective, isRecommended) {
 
   track.setAttribute(
     'aria-valuetext',
-    objective.total === 0
+    percent === null
       ? 'Henüz teslim yok.'
       : `${formatPercent(value)} başarı, ` +
         `${numberFormatter.format(objective.total)} yanıttan ` +
@@ -356,80 +375,55 @@ function createProgressBar(objective, isRecommended) {
   return track;
 }
 
-function createFlexibleGroup() {
-  const group = createElement('div');
-
-  group.style.display = 'flex';
-  group.style.alignItems = 'center';
-  group.style.flexWrap = 'wrap';
-  group.style.gap = '0.5rem';
-
-  return group;
-}
-
 function createObjectiveCard(objective, index, recommendation) {
-  const { id, label, correct, total, percent } = objective;
-  const isRecommended = recommendation?.id === id;
-
   const card = createElement('article', 'objective-card');
   const headingId = `objective-heading-${index + 1}`;
+  const isRecommended =
+    recommendation != null && objective.id === recommendation.id;
 
   card.setAttribute('role', 'listitem');
   card.setAttribute('aria-labelledby', headingId);
 
+  if (isRecommended) {
+    card.classList.add('is-recommended');
+  }
+
   const header = createElement('div', 'objective-head');
-  const headingGroup = createFlexibleGroup();
-
-  const orderBadge = createElement(
-    'span',
-    'badge badge-neutral',
-    index + 1
-  );
-
-  orderBadge.setAttribute('aria-hidden', 'true');
-
-  const heading = createElement('h3', '', label);
+  const heading = createElement('h3', 'objective-title', objective.label);
   heading.id = headingId;
 
-  headingGroup.append(orderBadge, heading);
+  const metrics = createFlexibleGroup();
 
   if (isRecommended) {
-    headingGroup.append(
-      createElement('span', 'badge badge-warning', 'Tekrar önerisi')
+    metrics.append(
+      createElement('span', 'badge badge-warning', 'Tekrar öneriliyor')
     );
   }
 
-  const statistics = createFlexibleGroup();
-
-  const counts = createElement(
-    'span',
-    'muted',
-    `${numberFormatter.format(correct)} / ${numberFormatter.format(total)}`
+  metrics.append(
+    createElement(
+      'strong',
+      'objective-percent',
+      formatPercent(getObjectivePercent(objective))
+    )
   );
 
-  counts.setAttribute('aria-hidden', 'true');
+  header.append(heading, metrics);
 
-  const accessibleCounts = createElement(
-    'span',
-    'sr-only',
-    total === 0
-      ? 'Henüz teslim yok.'
-      : `${numberFormatter.format(total)} teslimden ` +
-        `${numberFormatter.format(correct)} doğru yanıt.`
+  const description = createElement(
+    'p',
+    'muted objective-meta',
+    objective.total > 0
+      ? `${numberFormatter.format(objective.correct)} doğru / ` +
+        `${numberFormatter.format(objective.total)} yanıt`
+      : 'Henüz yanıt yok.'
   );
 
-  const percentage = createElement(
-    'strong',
-    '',
-    formatPercent(percent)
+  card.append(
+    header,
+    createProgressBar(objective, isRecommended),
+    description
   );
-
-  percentage.setAttribute('aria-hidden', 'true');
-
-  statistics.append(counts, accessibleCounts, percentage);
-  header.append(headingGroup, statistics);
-
-  card.append(header, createProgressBar(objective, isRecommended));
 
   return card;
 }
@@ -437,35 +431,43 @@ function createObjectiveCard(objective, index, recommendation) {
 function renderObjectives(objectives, recommendation) {
   const fragment = document.createDocumentFragment();
 
-  objectives.forEach((objective, index) => {
-    fragment.append(
-      createObjectiveCard(objective, index, recommendation)
+  if (objectives.length === 0) {
+    const empty = createElement(
+      'p',
+      'muted',
+      'Henüz kazanım sonucu bulunmuyor.'
     );
-  });
+
+    empty.setAttribute('role', 'listitem');
+    fragment.append(empty);
+  } else {
+    objectives.forEach((objective, index) => {
+      fragment.append(
+        createObjectiveCard(objective, index, recommendation)
+      );
+    });
+  }
 
   elements.objectiveList.replaceChildren(fragment);
 }
 
-function renderSummary(summary, preset) {
+function renderSummary(summary) {
+  if (!summary || !Array.isArray(summary.objectives)) {
+    throw new Error('Sınıf özeti verileri okunamadı.');
+  }
+
   renderMetrics(summary);
   renderRecommendation(summary);
   renderObjectives(summary.objectives, summary.recommendation);
 
   elements.summaryContent.hidden = false;
-
-  const presetLabel = API_MODE === 'mock'
-    ? `${PRESET_LABELS[preset]}. `
-    : '';
-
   elements.summaryStatus.textContent =
-    `${presetLabel}Sınıf özeti güncellendi. ` +
     `${numberFormatter.format(summary.completed)} tamamlanan teslim. ` +
     `${summary.message || ''}`;
 }
 
 function createQuestionResult(question, index) {
   const item = createElement('li', 'question-result-row');
-
   const header = createElement('div', 'objective-head');
 
   const questionText = createElement(
@@ -485,15 +487,24 @@ function createQuestionResult(question, index) {
   header.append(questionText, resultBadge);
 
   const answer = createElement('p', 'question-result-answer');
+
   answer.append(
     createElement('strong', '', 'Verilen yanıt: '),
-    document.createTextNode(String(question.selectedChoice ?? 'Yanıt verilmedi'))
+    document.createTextNode(
+      String(question.selectedChoice ?? 'Yanıt verilmedi')
+    )
   );
 
-  const objective = createElement('p', 'muted question-result-objective');
+  const objective = createElement(
+    'p',
+    'muted question-result-objective'
+  );
+
   objective.append(
     createElement('strong', '', 'Kazanım: '),
-    document.createTextNode(question.objective.label)
+    document.createTextNode(
+      String(question.objective?.label ?? 'Belirtilmedi')
+    )
   );
 
   item.append(header, answer, objective);
@@ -528,7 +539,7 @@ function createStudentDetailCard(student, index) {
   const levelBadge = createElement(
     'span',
     'badge badge-neutral level-badge',
-    LEVEL_LABELS[student.level] || student.level
+    LEVEL_LABELS[student.level] || student.level || 'Seviye belirtilmedi'
   );
 
   const score = createElement(
@@ -540,15 +551,24 @@ function createStudentDetailCard(student, index) {
 
   metrics.append(levelBadge, score);
   header.append(identity, metrics);
+  card.append(header);
 
   const questionList = createElement('ol', 'question-result-list');
   questionList.setAttribute('aria-label', 'Soru sonuçları');
 
-  student.questions.forEach((question, questionIndex) => {
-    questionList.append(createQuestionResult(question, questionIndex));
-  });
+  if (Array.isArray(student.questions) && student.questions.length > 0) {
+    student.questions.forEach((question, questionIndex) => {
+      questionList.append(
+        createQuestionResult(question, questionIndex)
+      );
+    });
 
-  card.append(header, questionList);
+    card.append(questionList);
+  } else {
+    card.append(
+      createElement('p', 'muted', 'Soru sonucu bulunmuyor.')
+    );
+  }
 
   if (student.missingObjectives?.length > 0) {
     const missingSection = createElement(
@@ -586,7 +606,7 @@ function createStudentDetailCard(student, index) {
 
     note.append(
       createElement('strong', '', 'Destek ipucu: '),
-      document.createTextNode(student.support.text)
+      document.createTextNode(String(student.support.text))
     );
 
     support.append(note);
@@ -597,12 +617,24 @@ function createStudentDetailCard(student, index) {
 }
 
 function renderStudentDetails(students) {
+  if (!Array.isArray(students)) {
+    throw new Error('Öğrenci detayları okunamadı.');
+  }
+
   const fragment = document.createDocumentFragment();
 
   if (students.length === 0) {
-    fragment.append(
-      createElement('p', 'muted', 'Henüz teslim eden öğrenci yok.')
+    const empty = createElement('div', 'alert alert-info');
+
+    empty.append(
+      createElement(
+        'p',
+        '',
+        'Henüz teslim yapan öğrenci bulunmuyor.'
+      )
     );
+
+    fragment.append(empty);
   } else {
     students.forEach((student, index) => {
       fragment.append(createStudentDetailCard(student, index));
@@ -610,54 +642,50 @@ function renderStudentDetails(students) {
   }
 
   elements.studentDetailList.replaceChildren(fragment);
+
+  elements.summaryStatus.textContent =
+    students.length === 0
+      ? 'Henüz teslim yapan öğrenci bulunmuyor.'
+      : `${numberFormatter.format(students.length)} öğrencinin detayları yüklendi.`;
 }
 
 function renderDetailsError(error) {
   const alert = createElement('div', 'alert alert-danger');
   alert.setAttribute('role', 'alert');
 
-  const content = createElement('div');
-
   const message = createElement(
     'p',
     '',
-    error instanceof Error && error.message
-      ? error.message
-      : 'Öğrenci detayları yüklenemedi. Lütfen tekrar deneyin.'
+    getErrorMessage(error, 'Öğrenci detayları yüklenemedi.')
   );
 
-  const retry = createElement(
+  const retryButton = createElement(
     'button',
     'btn btn-secondary',
     'Tekrar Dene'
   );
 
-  retry.type = 'button';
-  retry.style.marginTop = '1rem';
-
-  retry.addEventListener('click', () => {
-    if (detailsExpanded) {
-      void loadStudentDetails();
-    }
+  retryButton.type = 'button';
+  retryButton.addEventListener('click', () => {
+    void loadStudentDetails();
   });
 
-  content.append(message, retry);
-  alert.append(content);
-
+  alert.append(message, retryButton);
   elements.studentDetailList.replaceChildren(alert);
+  elements.summaryStatus.textContent = message.textContent;
 }
 
 function setDetailsExpanded(expanded) {
   detailsExpanded = expanded;
 
   elements.toggleDetailsButton.setAttribute(
-    'aria-controls',
-    'student-details-panel'
+    'aria-expanded',
+    String(expanded)
   );
 
   elements.toggleDetailsButton.setAttribute(
-    'aria-expanded',
-    String(expanded)
+    'aria-controls',
+    'student-details-panel'
   );
 
   elements.toggleDetailsButton.textContent = expanded
@@ -674,38 +702,42 @@ function setDetailsExpanded(expanded) {
 }
 
 async function loadStudentDetails() {
-  if (!selectedLessonId || !detailsExpanded) {
+  if (!detailsExpanded || selectedLessonId === null) {
     return;
   }
 
   const requestId = ++detailsRequestId;
   const lessonId = selectedLessonId;
-  const preset = selectedPreset;
 
-  elements.detailsPanel.setAttribute('aria-busy', 'true');
-
-  elements.studentDetailList.replaceChildren(
-    createElement('p', 'muted', 'Öğrenci detayları yükleniyor…')
+  const loading = createElement(
+    'p',
+    'muted',
+    'Öğrenci detayları yükleniyor…'
   );
 
+  loading.setAttribute('role', 'status');
+
+  elements.detailsPanel.setAttribute('aria-busy', 'true');
+  elements.studentDetailList.replaceChildren(loading);
+
   try {
-    const { students } = await getStudentDetails({
-      lessonId,
-      preset
-    });
+    const { students } = await getStudentDetails({ lessonId });
 
     if (
       requestId !== detailsRequestId ||
-      !detailsExpanded ||
       lessonId !== selectedLessonId ||
-      preset !== selectedPreset
+      !detailsExpanded
     ) {
       return;
     }
 
     renderStudentDetails(students);
   } catch (error) {
-    if (requestId !== detailsRequestId || !detailsExpanded) {
+    if (
+      requestId !== detailsRequestId ||
+      lessonId !== selectedLessonId ||
+      !detailsExpanded
+    ) {
       return;
     }
 
@@ -718,7 +750,12 @@ async function loadStudentDetails() {
 }
 
 function handleDetailsToggle() {
-  if (catalogLoading || summaryLoading || !selectedLessonId) {
+  if (
+    selectedLessonId === null ||
+    summaryLoading ||
+    catalogLoading ||
+    seedLoading
+  ) {
     return;
   }
 
@@ -726,55 +763,63 @@ function handleDetailsToggle() {
 
   if (detailsExpanded) {
     void loadStudentDetails();
+  } else {
+    elements.summaryStatus.textContent = 'Öğrenci detayları gizlendi.';
   }
 }
 
 async function loadSummary() {
-  if (!selectedLessonId) {
+  if (selectedLessonId === null) {
     return;
   }
 
   const requestId = ++summaryRequestId;
   const lessonId = selectedLessonId;
-  const preset = selectedPreset;
+  const reloadDetails = detailsExpanded;
 
   detailsRequestId += 1;
+  elements.studentDetailList.replaceChildren();
+  elements.detailsPanel.setAttribute('aria-busy', 'false');
 
   summaryLoading = true;
   hideError();
 
   elements.summaryContent.hidden = true;
   elements.summaryStatus.textContent = 'Sınıf özeti yükleniyor…';
-  elements.studentDetailList.replaceChildren();
-  elements.detailsPanel.setAttribute('aria-busy', 'false');
 
   updateLoadingState();
 
   try {
-    const summary = await getSummary({
-      lessonId,
-      preset
-    });
+    const summary = await getSummary({ lessonId });
 
     if (
       requestId !== summaryRequestId ||
-      lessonId !== selectedLessonId ||
-      preset !== selectedPreset
+      lessonId !== selectedLessonId
     ) {
       return;
     }
 
-    renderSummary(summary, preset);
+    renderSummary(summary);
 
-    if (detailsExpanded) {
+    if (reloadDetails && detailsExpanded) {
       void loadStudentDetails();
     }
   } catch (error) {
-    if (requestId !== summaryRequestId) {
+    if (
+      requestId !== summaryRequestId ||
+      lessonId !== selectedLessonId
+    ) {
       return;
     }
 
-    showError(error);
+    elements.summaryContent.hidden = true;
+    setDetailsExpanded(false);
+
+    showError(
+      error,
+      loadSummary,
+      'Sınıf özeti yüklenemedi. Lütfen tekrar deneyin.'
+    );
   } finally {
     if (requestId === summaryRequestId) {
       summaryLoading = false;
@@ -784,98 +829,139 @@ async function loadSummary() {
 }
 
 function selectLesson(lesson, showWarning = false) {
+  if (!lesson) {
+    return;
+  }
+
+  setDetailsExpanded(false);
+
   selectedLessonId = lesson.id;
 
-  renderLessonWarning(showWarning);
+  elements.noLessonsCard.hidden = true;
+  elements.lessonCard.hidden = false;
+
   renderSelectedLesson(lesson);
+  renderLessonWarning(showWarning);
 
   void loadSummary();
 }
 
-async function loadLessonCatalog() {
+async function loadLessonCatalog(preferredLessonId = null) {
   const requestId = ++catalogRequestId;
 
   summaryRequestId += 1;
-  detailsRequestId += 1;
-
-  catalogLoading = true;
   summaryLoading = false;
+  catalogLoading = true;
 
+  setDetailsExpanded(false);
   hideError();
   renderLessonWarning(false);
 
   elements.summaryContent.hidden = true;
-  elements.summaryStatus.textContent = 'Konular yükleniyor…';
+  elements.noLessonsCard.hidden = true;
+  elements.lessonCard.hidden = false;
+  elements.lessonTitle.textContent = 'Ders bilgisi yükleniyor…';
+  elements.summaryStatus.textContent = 'Dersler yükleniyor…';
 
   updateLoadingState();
 
   try {
-    const url = new URL(window.location.href);
-    const requestedId = url.searchParams.get('lesson');
-
     const result = await listLessons();
 
     if (requestId !== catalogRequestId) {
       return;
     }
 
-    const availableLessons = [...result.lessons];
-
-    const requestedLesson = availableLessons.find(
-      lesson => lesson.id === requestedId
-    );
-
-    let selectedLesson = requestedLesson;
-
-    if (!selectedLesson) {
-      const activeLesson = await getActiveLesson();
-
-      if (requestId !== catalogRequestId) {
-        return;
-      }
-
-      selectedLesson = availableLessons.find(
-        lesson => lesson.id === activeLesson.id
-      );
-
-      if (!selectedLesson) {
-        availableLessons.unshift(activeLesson);
-        selectedLesson = activeLesson;
-      }
+    if (!Array.isArray(result?.lessons)) {
+      throw new Error('Ders listesi okunamadı.');
     }
 
-    lessons = availableLessons;
+    lessons = result.lessons;
 
-    renderSubjectOptions(getLessonSubject(selectedLesson));
+    if (lessons.length === 0) {
+      renderEmptyCatalog();
+      return;
+    }
 
-    catalogLoading = false;
+    const requestedId =
+      preferredLessonId ??
+      new URL(window.location.href).searchParams.get('lesson');
 
-    selectLesson(
-      selectedLesson,
-      requestedId !== null && !requestedLesson
-    );
+    const requestedLesson = requestedId !== null
+      ? lessons.find(lesson => String(lesson.id) === String(requestedId))
+      : null;
+
+    const lesson = requestedLesson || getSelectedLesson() || lessons[0];
+
+    const showWarning =
+      requestedId !== null &&
+      requestedId !== '' &&
+      !requestedLesson;
+
+    selectLesson(lesson, showWarning);
   } catch (error) {
     if (requestId !== catalogRequestId) {
       return;
     }
 
-    selectedLessonId = null;
     lessons = [];
+    selectedLessonId = null;
 
-    elements.lessonTitle.textContent = 'Ders bilgisi yüklenemedi.';
+    elements.noLessonsCard.hidden = true;
+    elements.lessonCard.hidden = true;
+    elements.summaryContent.hidden = true;
+    elements.subjectSelect.replaceChildren();
+    elements.lessonSelect.replaceChildren();
 
-    const option = createOption('', 'Konular yüklenemedi');
-    option.disabled = true;
-    option.selected = true;
-
-    elements.lessonSelect.replaceChildren(option);
-
-    showError(error);
+    showError(
+      error,
+      () => loadLessonCatalog(preferredLessonId),
+      'Dersler yüklenemedi. Lütfen tekrar deneyin.'
+    );
   } finally {
     if (requestId === catalogRequestId) {
       catalogLoading = false;
       updateLoadingState();
     }
+  }
+}
+
+async function handleSeedSampleLesson() {
+  if (
+    seedLoading ||
+    catalogLoading ||
+    lessons.length !== 0 ||
+    elements.noLessonsCard.hidden
+  ) {
+    return;
+  }
+
+  const originalLabel = elements.seedButton.textContent.trim();
+
+  seedLoading = true;
+  hideError();
+
+  elements.seedButton.textContent = 'Örnek oluşturuluyor…';
+  elements.summaryStatus.textContent = 'Hazır örnek ders oluşturuluyor…';
+
+  updateLoadingState();
+
+  try {
+    const lesson = await seedSampleLesson();
+
+    elements.summaryStatus.textContent = 'Hazır örnek ders oluşturuldu.';
+
+    await loadLessonCatalog(lesson?.id ?? null);
+  } catch (error) {
+    showError(
+      error,
+      () => loadLessonCatalog(),
+      'Hazır örnek ders oluşturulamadı. Lütfen tekrar deneyin.'
+    );
+  } finally {
+    seedLoading = false;
+    elements.seedButton.textContent = originalLabel || 'Hazır Örnek Oluştur';
+    updateLoadingState();
   }
 }
 
@@ -886,65 +972,47 @@ function handleSubjectChange() {
     entry => getLessonSubject(entry) === subject
   );
 
-  if (!lesson) {
-    return;
+  if (lesson) {
+    selectLesson(lesson);
   }
-
-  selectLesson(lesson);
 }
 
 function handleLessonChange() {
   const lessonId = elements.lessonSelect.value;
 
   const lesson = lessons.find(
-    entry => entry.id === lessonId
+    entry => String(entry.id) === lessonId
   );
 
-  if (!lesson) {
-    return;
+  if (lesson) {
+    selectLesson(lesson);
   }
-
-  selectLesson(lesson);
-}
-
-function handlePresetChange(event) {
-  const preset = event.currentTarget.dataset.preset;
-
-  if (
-    API_MODE !== 'mock' ||
-    !Object.prototype.hasOwnProperty.call(PRESET_LABELS, preset) ||
-    !selectedLessonId ||
-    catalogLoading
-  ) {
-    return;
-  }
-
-  selectedPreset = preset;
-
-  updatePresetButtons();
-
-  void loadSummary();
 }
 
 function handleRefresh() {
-  if (catalogLoading || summaryLoading) {
+  if (catalogLoading || summaryLoading || seedLoading) {
     return;
   }
 
-  if (!getSelectedLesson()) {
+  if (getSelectedLesson()) {
+    void loadSummary();
+  } else {
     void loadLessonCatalog();
-    return;
   }
-
-  void loadSummary();
 }
 
 function handleRetry() {
-  if (catalogLoading || summaryLoading) {
+  if (catalogLoading || summaryLoading || seedLoading) {
     return;
   }
 
-  void loadLessonCatalog();
+  const action = retryAction;
+
+  if (typeof action === 'function') {
+    void action();
+  } else {
+    void loadLessonCatalog();
+  }
 }
 
 function registerServiceWorker() {
@@ -955,59 +1023,32 @@ function registerServiceWorker() {
     return;
   }
 
-  navigator.serviceWorker.register('./sw.js').catch(() => {
-    // Çevrimdışı desteğin kullanılamaması raporu engellemez.
+  navigator.serviceWorker.register('./sw.js').catch(error => {
+    console.warn('Servis çalışanı kaydedilemedi.', error);
   });
 }
 
 function initialize() {
-  const isMock = API_MODE === 'mock';
+  elements.modeBadge.textContent = 'Canlı Bağlantı';
+  elements.demoControls.hidden = API_MODE === 'api';
 
-  elements.modeBadge.textContent = isMock
-    ? 'Örnek Veri Modu'
-    : 'Canlı Veri Modu';
-
-  elements.demoControls.hidden = !isMock;
-  elements.summaryLink.setAttribute('aria-current', 'page');
+  elements.noLessonsCard.hidden = true;
+  elements.summaryContent.hidden = true;
 
   setDetailsExpanded(false);
-  updatePresetButtons();
+  hideError();
+  renderLessonWarning(false);
 
-  elements.subjectSelect.addEventListener(
-    'change',
-    handleSubjectChange
-  );
-
-  elements.lessonSelect.addEventListener(
-    'change',
-    handleLessonChange
-  );
-
+  elements.subjectSelect.addEventListener('change', handleSubjectChange);
+  elements.lessonSelect.addEventListener('change', handleLessonChange);
   elements.refreshButton.addEventListener('click', handleRefresh);
   elements.retryButton.addEventListener('click', handleRetry);
-
-  elements.toggleDetailsButton.addEventListener(
-    'click',
-    handleDetailsToggle
-  );
-
-  if (isMock) {
-    for (const button of elements.presetButtons) {
-      button.addEventListener('click', handlePresetChange);
-    }
-  }
-
-  window.addEventListener('popstate', () => {
-    void loadLessonCatalog();
-  });
-
-  registerServiceWorker();
+  elements.toggleDetailsButton.addEventListener('click', handleDetailsToggle);
+  elements.seedButton.addEventListener('click', handleSeedSampleLesson);
 
   void loadLessonCatalog();
+
+  registerServiceWorker();
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initialize, { once: true });
-} else {
-  initialize();
-}
+initialize();

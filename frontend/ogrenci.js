@@ -1,13 +1,16 @@
 import {
-  API_MODE,
   ApiError,
-  getActiveLesson,
+  getPublicLesson,
   getStoredStudentProfile,
   clearStoredStudentProfile,
-  resetStudentDemoSession,
   openAttempt,
   submitAttempt
 } from './api.js';
+
+import {
+  createSpeechController,
+  isSpeechSupported
+} from './speech.js';
 
 const LEVELS = Object.freeze({
   basic: 'Temel',
@@ -21,15 +24,14 @@ const ui = {
   mode: byId('mode-badge'),
   studentLink: byId('student-link'),
   navReport: byId('nav-report'),
-  main: byId('main-content'),
-  pageTitle: byId('page-title'),
   notifications: byId('notifications'),
   errors: byId('error-area'),
   loading: byId('loading'),
   retryArea: byId('retry-area'),
   retry: byId('retry-button'),
+  missingLesson: byId('missing-lesson-section'),
+  missingLessonTitle: byId('missing-lesson-title'),
   authSection: byId('auth-section'),
-  authTitle: byId('auth-title'),
   authForm: byId('auth-form'),
   studentNo: byId('student-no-input'),
   studentNoHint: byId('student-no-hint'),
@@ -37,25 +39,30 @@ const ui = {
   studentNameHint: byId('student-name-hint'),
   authError: byId('auth-error'),
   authSubmit: byId('auth-submit'),
-  authPrivacy: byId('auth-privacy'),
   lessonHeader: byId('lesson-header'),
   lessonTitle: byId('lesson-title'),
   levelBadge: byId('level-badge'),
   resetArea: byId('reset-area'),
-  reset: byId('reset-button'),
   studentChip: byId('student-chip'),
   switchStudent: byId('switch-student-btn'),
   selection: byId('level-selection'),
   selectionTitle: byId('selection-title'),
   levelButtons: [...document.querySelectorAll('button[data-level]')],
+  audioToolbar: byId('audio-toolbar'),
+  speakAll: byId('speak-all-btn'),
+  speakMaterial: byId('speak-material-btn'),
+  speakQuestions: byId('speak-questions-btn'),
+  speakPause: byId('speak-pause-btn'),
+  speakStop: byId('speak-stop-btn'),
+  speechRate: byId('speech-rate'),
+  speechVoice: byId('speech-voice'),
+  speechStatus: byId('speech-status'),
+  speakResult: byId('speak-result-btn'),
   materialSection: byId('material-section'),
   materialTitle: byId('material-title'),
   material: byId('material-text'),
   fraction: byId('fraction-example'),
-  fractionTitle: byId('fraction-title'),
-  fractionDescription: byId('fraction-description'),
   quizSection: byId('quiz-section'),
-  quizTitle: byId('quiz-title'),
   form: byId('quiz-form'),
   instructions: byId('quiz-instructions'),
   questions: byId('questions'),
@@ -85,6 +92,7 @@ let pendingLevel = null;
 const defaultInstructions = ui.instructions.textContent.trim();
 const defaultSubmitText = ui.submit.textContent.trim();
 const defaultAuthText = ui.authSubmit.textContent.trim();
+const speechAvailable = isSpeechSupported();
 
 function validLevel(value) {
   return typeof value === 'string' && Object.hasOwn(LEVELS, value);
@@ -152,7 +160,7 @@ function errorMessage(error) {
       return 'Ders veya çalışma bulunamadı. Bağlantıyı kontrol et.';
 
     case 'not_published':
-      return 'Bu ders henüz yayımlanmadı. Öğretmeninden yeni bir bağlantı iste.';
+      return 'Bu ders henüz yayımlanmadı.';
 
     case 'invalid_level':
       return 'Lütfen geçerli bir çalışma düzeyi seç.';
@@ -170,9 +178,9 @@ function errorMessage(error) {
     case 'incomplete_levels':
       return 'Ders içeriği henüz hazır değil. Lütfen daha sonra tekrar dene.';
 
-    case 'storage_error':
-    case 'storage_unavailable':
-      return 'Bilgiler kaydedilemedi. Tarayıcının depolama ayarlarını kontrol et.';
+    case 'network_error':
+    case 'network':
+      return 'Sunucuya ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene.';
 
     default:
       return 'İşlem tamamlanamadı. Lütfen tekrar dene.';
@@ -182,6 +190,170 @@ function errorMessage(error) {
 function showError(error, container = ui.errors) {
   container.replaceChildren();
   alertMessage(container, errorMessage(error), 'danger');
+}
+
+function updateSpeechState(state) {
+  const paused = state.status === 'paused';
+  const speaking = state.status === 'speaking';
+  const unavailable = !speechAvailable || state.status === 'unsupported';
+
+  ui.speechStatus.textContent = state.message;
+  ui.speakPause.textContent = paused ? 'Devam Et' : 'Duraklat';
+  ui.speakPause.setAttribute('aria-pressed', String(paused));
+
+  ui.speakPause.disabled = unavailable || (!speaking && !paused);
+  ui.speakStop.disabled = unavailable || (!speaking && !paused);
+
+  ui.speakAll.disabled = unavailable || !attempt;
+  ui.speakMaterial.disabled = unavailable || !attempt;
+  ui.speakQuestions.disabled = unavailable || !attempt;
+  ui.speakResult.disabled = unavailable || !attempt?.result;
+
+  ui.speechRate.disabled = unavailable;
+  ui.speechVoice.disabled = unavailable;
+
+  for (const group of groups) {
+    group.audioButton.disabled = unavailable;
+  }
+}
+
+const speech = createSpeechController({
+  onStateChange: updateSpeechState
+});
+
+function populateVoices(voices) {
+  const selectedVoice = speech.getState().voiceURI;
+  const fragment = document.createDocumentFragment();
+
+  const defaultOption = createElement(
+    'option',
+    '',
+    'Varsayılan Türkçe ses'
+  );
+
+  defaultOption.value = '';
+  fragment.append(defaultOption);
+
+  for (const voice of voices) {
+    const option = createElement(
+      'option',
+      '',
+      `${voice.name} (${voice.lang})`
+    );
+
+    option.value = voice.voiceURI;
+    fragment.append(option);
+  }
+
+  ui.speechVoice.replaceChildren(fragment);
+
+  const available = voices.some(
+    voice => voice.voiceURI === selectedVoice
+  );
+
+  ui.speechVoice.value = available ? selectedVoice : '';
+
+  if (selectedVoice && !available) {
+    speech.setVoice('');
+  }
+}
+
+function selectedIndex(group) {
+  const input = group.inputs.find(item => item.checked);
+  return input ? Number(input.value) : undefined;
+}
+
+function selectedAnswers() {
+  const entries = [];
+
+  for (const group of groups) {
+    const index = selectedIndex(group);
+
+    if (index !== undefined) {
+      entries.push([group.id, index]);
+    }
+  }
+
+  return Object.fromEntries(entries);
+}
+
+function speakFullLesson() {
+  if (!attempt || !lesson || !speechAvailable) {
+    return;
+  }
+
+  speech.speakFullLesson({
+    title: lesson.title,
+    levelLabel: LEVELS[attempt.level],
+    material: attempt.material,
+    questions: attempt.questions,
+    selectedMap: selectedAnswers()
+  });
+}
+
+function speakMaterial() {
+  if (!attempt || !lesson || !speechAvailable) {
+    return;
+  }
+
+  speech.speakLessonMaterial(
+    lesson.title,
+    LEVELS[attempt.level],
+    attempt.material
+  );
+}
+
+function speakQuestions() {
+  if (!attempt || !speechAvailable) {
+    return;
+  }
+
+  speech.speakAllQuestions(
+    attempt.questions,
+    selectedAnswers()
+  );
+}
+
+function speakResult() {
+  if (!attempt?.result || !speechAvailable) {
+    return;
+  }
+
+  speech.speakResult(attempt.result);
+}
+
+function initializeSpeech() {
+  ui.speechStatus.setAttribute('aria-live', 'polite');
+  ui.speechStatus.setAttribute('aria-atomic', 'true');
+  ui.speakResult.textContent = 'Sonucu ve Desteği Dinle';
+
+  ui.speakAll.addEventListener('click', speakFullLesson);
+  ui.speakMaterial.addEventListener('click', speakMaterial);
+  ui.speakQuestions.addEventListener('click', speakQuestions);
+  ui.speakResult.addEventListener('click', speakResult);
+
+  ui.speakPause.addEventListener('click', () => {
+    speech.togglePause();
+  });
+
+  ui.speakStop.addEventListener('click', () => {
+    speech.stop();
+  });
+
+  ui.speechRate.addEventListener('change', () => {
+    speech.setRate(Number(ui.speechRate.value));
+  });
+
+  ui.speechVoice.addEventListener('change', () => {
+    speech.setVoice(ui.speechVoice.value);
+  });
+
+  if (speechAvailable) {
+    speech.setRate(Number(ui.speechRate.value) || 1);
+    speech.subscribeVoices(populateVoices);
+  }
+
+  updateSpeechState(speech.getState());
 }
 
 function setBusy(value) {
@@ -195,8 +367,6 @@ function setBusy(value) {
   ui.authSubmit.disabled = value;
   ui.switchStudent.disabled = value;
   ui.retry.disabled = value;
-  ui.reset.disabled = value;
-  ui.restart.disabled = value;
   ui.submit.disabled = value || submitted;
 
   for (const button of ui.levelButtons) {
@@ -204,7 +374,9 @@ function setBusy(value) {
   }
 
   for (const group of groups) {
-    group.fieldset.disabled = value || submitted;
+    for (const input of group.inputs) {
+      input.disabled = value || submitted;
+    }
   }
 }
 
@@ -279,15 +451,13 @@ function readParameters() {
     ? levels[0]
     : null;
 
-  const lessonId = requestedLesson.length > 0 &&
-    requestedLesson.length <= 256 &&
+  const lessonId = requestedLesson &&
     !/[\u0000-\u001F\u007F]/u.test(requestedLesson)
     ? requestedLesson
     : null;
 
   return {
     lessonId,
-    hasLesson: lessons.length > 0,
     level: validLevel(requestedLevel) ? requestedLevel : null,
     invalidLevel: levels.length > 0 && !validLevel(requestedLevel)
   };
@@ -315,99 +485,8 @@ function updateLinks(level = null) {
   try {
     window.history.replaceState(null, '', studentUrl.href);
   } catch {
-    // The page remains usable when history updates are unavailable.
+    // Ders, tarayıcı geçmişi güncellenemediğinde de kullanılabilir.
   }
-}
-
-function levelKey() {
-  return `tek_tahta_student_level_v2:${JSON.stringify([
-    lesson.id,
-    student.studentNo
-  ])}`;
-}
-
-function rememberedLevel() {
-  if (!lesson || !student) {
-    return null;
-  }
-
-  try {
-    const value = window.localStorage.getItem(levelKey());
-    return validLevel(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function rememberLevel(level) {
-  if (!lesson || !student || !validLevel(level)) {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(levelKey(), level);
-  } catch {
-    // The current URL also retains the selected level.
-  }
-}
-
-async function loadLesson(parameters) {
-  if (parameters.lessonId) {
-    try {
-      const requested = await getActiveLesson(parameters.lessonId);
-
-      if (
-        requested &&
-        requested.id === parameters.lessonId &&
-        requested.status === 'published'
-      ) {
-        return requested;
-      }
-    } catch (error) {
-      if (
-        !(error instanceof ApiError) ||
-        !['not_found', 'not_published'].includes(error.code)
-      ) {
-        throw error;
-      }
-    }
-  }
-
-  let fallback = null;
-
-  try {
-    fallback = await getActiveLesson('demo-kesirler');
-  } catch (error) {
-    if (
-      !(error instanceof ApiError) ||
-      !['not_found', 'not_published'].includes(error.code)
-    ) {
-      throw error;
-    }
-  }
-
-  if (!fallback || fallback.status !== 'published') {
-    fallback = await getActiveLesson();
-  }
-
-  if (!fallback || fallback.status !== 'published') {
-    throw new ApiError('not_published');
-  }
-
-  const description = fallback.id === 'demo-kesirler'
-    ? 'Örnek ders açıldı.'
-    : 'Yayımlanmış bir ders açıldı.';
-
-  if (parameters.hasLesson) {
-    notify(
-      `Bağlantıdaki derse ulaşılamadı. ${description}`,
-      'warning'
-    );
-  } else {
-    notify(`Ders bağlantısı belirtilmedi. ${description}`);
-  }
-
-  return fallback;
 }
 
 function updateProgress(count, total) {
@@ -429,6 +508,8 @@ function updateProgress(count, total) {
 }
 
 function clearWork() {
+  speech.stop();
+
   attempt = null;
   groups = [];
   submitted = false;
@@ -438,6 +519,7 @@ function clearWork() {
 
   ui.material.textContent = '';
   ui.materialSection.hidden = true;
+  ui.audioToolbar.hidden = true;
   ui.fraction.hidden = true;
   ui.quizSection.hidden = true;
   ui.resultSection.hidden = true;
@@ -456,7 +538,46 @@ function clearWork() {
   ui.submit.disabled = busy;
   ui.instructions.textContent = defaultInstructions;
 
-  updateProgress(0, 3);
+  updateProgress(0, 0);
+  updateSpeechState(speech.getState());
+}
+
+function showMissingLesson() {
+  clearWork();
+
+  lesson = null;
+  student = null;
+  pendingLevel = null;
+
+  ui.notifications.replaceChildren();
+  ui.errors.replaceChildren();
+  ui.loading.hidden = true;
+  ui.retryArea.hidden = true;
+  ui.authSection.hidden = true;
+  ui.lessonHeader.hidden = true;
+  ui.selection.hidden = true;
+  ui.missingLesson.hidden = false;
+
+  ui.missingLessonTitle.focus();
+}
+
+function showUnpublishedLesson() {
+  clearWork();
+
+  lesson = null;
+  student = null;
+  pendingLevel = null;
+
+  ui.notifications.replaceChildren();
+  ui.errors.replaceChildren();
+  ui.loading.hidden = true;
+  ui.retryArea.hidden = true;
+  ui.missingLesson.hidden = true;
+  ui.authSection.hidden = true;
+  ui.lessonHeader.hidden = true;
+  ui.selection.hidden = true;
+
+  alertMessage(ui.errors, 'Bu ders henüz yayımlanmadı.', 'warning');
 }
 
 function showAuth({ focus = false, preserveFields = false } = {}) {
@@ -466,6 +587,7 @@ function showAuth({ focus = false, preserveFields = false } = {}) {
   student = null;
 
   ui.loading.hidden = true;
+  ui.missingLesson.hidden = true;
   ui.lessonHeader.hidden = true;
   ui.selection.hidden = true;
   ui.authSection.hidden = false;
@@ -492,7 +614,7 @@ function showStudentHeader() {
 
   ui.authSection.hidden = true;
   ui.lessonHeader.hidden = false;
-  ui.lessonTitle.textContent = lesson.text;
+  ui.lessonTitle.textContent = lesson.title;
   ui.studentChip.textContent = `No: ${student.studentNo} • ${student.name}`;
 }
 
@@ -502,7 +624,6 @@ function showSelection(focus = false) {
 
   ui.loading.hidden = true;
   ui.selection.hidden = false;
-  ui.resetArea.hidden = API_MODE !== 'mock' || !rememberedLevel();
 
   updateLinks();
 
@@ -511,14 +632,13 @@ function showSelection(focus = false) {
   }
 }
 
-function showStudentError(error, focus) {
-  const previousStudent = student;
-
-  if (previousStudent) {
-    ui.studentNo.value = previousStudent.studentNo;
-    ui.studentName.value = previousStudent.name;
+function showStudentError(error, focus = true) {
+  if (student) {
+    ui.studentNo.value = student.studentNo;
+    ui.studentName.value = student.name;
   }
 
+  clearStoredStudentProfile();
   showAuth({ preserveFields: true });
   showError(error, ui.authError);
 
@@ -574,15 +694,34 @@ function renderQuestions(questions) {
       `${index + 1}. ${question.text}`
     );
 
+    const audioButton = createElement(
+      'button',
+      'btn btn-audio',
+      'Soruyu Dinle'
+    );
+
+    audioButton.type = 'button';
+    audioButton.disabled = !speechAvailable;
+    audioButton.setAttribute(
+      'aria-label',
+      `${index + 1}. Soruyu Dinle`
+    );
+
     const list = createElement('div', 'choice-list');
     const inputs = [];
 
-    fieldset.append(legend);
+    fieldset.append(legend, audioButton);
 
     question.choices.forEach((choice, choiceIndex) => {
       const label = createElement('label', 'choice-option');
       const input = document.createElement('input');
-      const text = createElement('span', '', choice);
+      const letter = String.fromCharCode(65 + choiceIndex);
+
+      const text = createElement(
+        'span',
+        '',
+        `${letter}) ${choice}`
+      );
 
       input.type = 'radio';
       input.name = `question-${index}`;
@@ -597,28 +736,46 @@ function renderQuestions(questions) {
       inputs.push(input);
     });
 
+    const group = {
+      id: question.id,
+      fieldset,
+      inputs,
+      audioButton
+    };
+
+    audioButton.addEventListener('click', () => {
+      if (!speechAvailable || !attempt) {
+        return;
+      }
+
+      speech.speakQuestion(
+        question,
+        index,
+        selectedIndex(group)
+      );
+    });
+
     fieldset.append(list);
     fragment.append(fieldset);
 
-    return {
-      id: question.id,
-      fieldset,
-      inputs
-    };
+    return group;
   });
 
   ui.questions.replaceChildren(fragment);
   refreshChoices();
+  updateSpeechState(speech.getState());
 }
 
 function displayResult(result, { restored = false, focus = true } = {}) {
+  speech.stop();
+
   submitted = true;
+  attempt.result = result;
 
   ui.quizMessage.replaceChildren();
   ui.score.textContent = `${result.score} / ${result.total}`;
 
   for (const group of groups) {
-    group.fieldset.disabled = true;
     group.fieldset.removeAttribute('aria-invalid');
     group.fieldset.removeAttribute('aria-describedby');
 
@@ -642,8 +799,10 @@ function displayResult(result, { restored = false, focus = true } = {}) {
   ui.review.hidden = feedback == null;
   ui.reviewText.textContent = feedback?.text ?? '';
 
-  ui.restart.hidden = API_MODE !== 'mock';
+  ui.restart.hidden = true;
   ui.resultSection.hidden = false;
+
+  updateSpeechState(speech.getState());
 
   if (focus) {
     ui.resultTitle.focus();
@@ -679,14 +838,22 @@ async function startAttempt(level, focus = true) {
       level
     });
 
-    if (!opened || !validLevel(opened.level)) {
-      throw new ApiError('invalid_level');
-    }
-
-    const stored = getStoredStudentProfile();
-
-    if (validProfile(stored) && stored.studentNo === student.studentNo) {
-      student = stored;
+    if (
+      !opened ||
+      !opened.attemptId ||
+      !validLevel(opened.level) ||
+      typeof opened.material !== 'string' ||
+      !Array.isArray(opened.questions) ||
+      opened.questions.length === 0 ||
+      !opened.questions.every(question =>
+        question &&
+        question.id != null &&
+        typeof question.text === 'string' &&
+        Array.isArray(question.choices) &&
+        question.choices.length > 0
+      )
+    ) {
+      throw new ApiError('invalid_lesson');
     }
 
     clearWork();
@@ -694,7 +861,6 @@ async function startAttempt(level, focus = true) {
     attempt = opened;
     pendingLevel = null;
 
-    rememberLevel(attempt.level);
     updateLinks(attempt.level);
     showStudentHeader();
 
@@ -710,15 +876,19 @@ async function startAttempt(level, focus = true) {
     ui.levelBadge.className = `badge badge-${attempt.level}`;
     ui.levelBadge.textContent = levelLabel;
     ui.levelBadge.hidden = false;
-    ui.resetArea.hidden = API_MODE !== 'mock';
 
     ui.material.textContent = attempt.material;
-    ui.fraction.hidden = !lesson.text.includes('1/2 + 1/4');
+    ui.fraction.hidden = !/1\s*\/\s*2\s*\+\s*1\s*\/\s*4/u.test(
+      attempt.material
+    );
 
     renderQuestions(attempt.questions);
 
+    ui.audioToolbar.hidden = false;
     ui.materialSection.hidden = false;
     ui.quizSection.hidden = false;
+
+    updateSpeechState(speech.getState());
 
     if (attempt.result != null) {
       displayResult(attempt.result, {
@@ -740,12 +910,24 @@ async function startAttempt(level, focus = true) {
     return;
   }
 
-  if (
-    failure instanceof ApiError &&
-    ['invalid_student', 'student_mismatch'].includes(failure.code)
-  ) {
-    showStudentError(failure, focus);
-    return;
+  if (failure instanceof ApiError) {
+    if (failure.code === 'not_found') {
+      showMissingLesson();
+      return;
+    }
+
+    if (failure.code === 'not_published') {
+      showUnpublishedLesson();
+      return;
+    }
+
+    if (
+      ['invalid_student', 'student_mismatch', 'invalid_session']
+        .includes(failure.code)
+    ) {
+      showStudentError(failure, focus);
+      return;
+    }
   }
 
   pendingLevel = null;
@@ -770,10 +952,8 @@ async function handleAuthSubmit(event) {
 
   student = profile;
 
-  const level = pendingLevel ?? rememberedLevel();
-
-  if (validLevel(level)) {
-    await startAttempt(level, true);
+  if (validLevel(pendingLevel)) {
+    await startAttempt(pendingLevel, true);
     return;
   }
 
@@ -785,9 +965,9 @@ function collectAnswers() {
   let firstMissing = null;
 
   for (const group of groups) {
-    const selected = group.inputs.find(input => input.checked);
+    const index = selectedIndex(group);
 
-    if (!selected) {
+    if (index === undefined) {
       group.fieldset.setAttribute('aria-invalid', 'true');
       group.fieldset.setAttribute('aria-describedby', ui.quizMessage.id);
 
@@ -798,7 +978,7 @@ function collectAnswers() {
     group.fieldset.removeAttribute('aria-invalid');
     group.fieldset.removeAttribute('aria-describedby');
 
-    entries.push([group.id, Number(selected.value)]);
+    entries.push([group.id, index]);
   }
 
   if (firstMissing) {
@@ -849,7 +1029,6 @@ async function handleSubmit(event) {
       answers
     });
 
-    attempt.result = result;
     displayResult(result);
   } catch (error) {
     failure = error;
@@ -862,52 +1041,44 @@ async function handleSubmit(event) {
     return;
   }
 
-  if (
-    failure instanceof ApiError &&
-    ['invalid_student', 'student_mismatch'].includes(failure.code)
-  ) {
-    pendingLevel = attempt.level;
-    showStudentError(failure, true);
-    return;
+  if (failure instanceof ApiError) {
+    if (
+      ['invalid_student', 'student_mismatch', 'invalid_session']
+        .includes(failure.code)
+    ) {
+      pendingLevel = attempt.level;
+      showStudentError(failure, true);
+      return;
+    }
+
+    if (failure.code === 'not_published') {
+      showUnpublishedLesson();
+      return;
+    }
   }
 
   showError(failure, ui.quizMessage);
 }
 
-async function switchStudent({ demo = false } = {}) {
-  if (busy || !lesson || (demo && API_MODE !== 'mock')) {
+function switchStudent() {
+  if (busy || !lesson) {
     return;
   }
 
-  setBusy(true);
+  speech.stop();
+  clearStoredStudentProfile();
+
+  pendingLevel = null;
+
+  ui.notifications.replaceChildren();
   ui.errors.replaceChildren();
 
-  try {
-    if (demo) {
-      await resetStudentDemoSession();
-    } else {
-      await clearStoredStudentProfile();
-    }
+  showAuth({ focus: true });
 
-    pendingLevel = null;
-
-    ui.notifications.replaceChildren();
-    showAuth();
-
-    notify(
-      demo
-        ? 'Yeni demo oturumu başladı. Önceki teslimlerin korundu.'
-        : 'Önceki teslimlerin korundu. Farklı bir öğrenciyle giriş yapabilirsin.',
-      'success'
-    );
-  } catch (error) {
-    showError(error);
-    return;
-  } finally {
-    setBusy(false);
-  }
-
-  ui.studentNo.focus();
+  notify(
+    'Önceki teslimlerin korundu. Farklı bir öğrenciyle giriş yapabilirsin.',
+    'success'
+  );
 }
 
 async function initialize() {
@@ -928,21 +1099,40 @@ async function initialize() {
   clearWork();
 
   ui.retryArea.hidden = true;
+  ui.missingLesson.hidden = true;
   ui.loading.hidden = false;
   ui.authSection.hidden = true;
   ui.selection.hidden = true;
   ui.lessonHeader.hidden = true;
   ui.studentChip.textContent = '';
+  ui.lessonTitle.textContent = '';
 
   const parameters = readParameters();
   let initialLevel = null;
 
   try {
-    lesson = await loadLesson(parameters);
+    if (!parameters.lessonId) {
+      showMissingLesson();
+      return;
+    }
 
-    ui.lessonTitle.textContent = lesson.text;
+    const publicLesson = await getPublicLesson(parameters.lessonId);
 
-    const stored = getStoredStudentProfile();
+    if (!publicLesson || !publicLesson.id) {
+      showMissingLesson();
+      return;
+    }
+
+    if (publicLesson.status !== 'published') {
+      showUnpublishedLesson();
+      return;
+    }
+
+    lesson = publicLesson;
+    ui.lessonTitle.textContent = lesson.title;
+
+    pendingLevel = parameters.level;
+    updateLinks(pendingLevel);
 
     if (parameters.invalidLevel) {
       notify(
@@ -951,7 +1141,7 @@ async function initialize() {
       );
     }
 
-    pendingLevel = parameters.level;
+    const stored = getStoredStudentProfile();
 
     if (!validProfile(stored)) {
       showAuth();
@@ -965,12 +1155,22 @@ async function initialize() {
 
     showStudentHeader();
 
-    initialLevel = parameters.level ?? rememberedLevel();
+    initialLevel = pendingLevel;
 
     if (!initialLevel) {
       showSelection();
     }
   } catch (error) {
+    if (error instanceof ApiError && error.code === 'not_found') {
+      showMissingLesson();
+      return;
+    }
+
+    if (error instanceof ApiError && error.code === 'not_published') {
+      showUnpublishedLesson();
+      return;
+    }
+
     showError(error);
 
     ui.retryArea.hidden = false;
@@ -989,7 +1189,9 @@ async function initialize() {
   }
 }
 
-ui.mode.hidden = API_MODE !== 'mock';
+ui.mode.textContent = 'Canlı Bağlantı';
+ui.mode.hidden = false;
+
 ui.authForm.noValidate = true;
 ui.form.noValidate = true;
 
@@ -1004,9 +1206,7 @@ ui.authForm.addEventListener('input', event => {
   }
 });
 
-ui.switchStudent.addEventListener('click', () => {
-  void switchStudent();
-});
+ui.switchStudent.addEventListener('click', switchStudent);
 
 for (const button of ui.levelButtons) {
   button.addEventListener('click', () => {
@@ -1029,14 +1229,6 @@ ui.form.addEventListener('change', event => {
 
 ui.form.addEventListener('submit', handleSubmit);
 
-ui.reset.addEventListener('click', () => {
-  void switchStudent({ demo: true });
-});
-
-ui.restart.addEventListener('click', () => {
-  void switchStudent({ demo: true });
-});
-
 ui.retry.addEventListener('click', () => {
   void initialize();
 });
@@ -1047,7 +1239,7 @@ if (
 ) {
   const registerWorker = () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Registration failure does not prevent the lesson from opening.
+      // Ders, çevrimdışı kullanım etkinleştirilemediğinde de açılabilir.
     });
   };
 
@@ -1058,4 +1250,5 @@ if (
   }
 }
 
+initializeSpeech();
 void initialize();

@@ -2,58 +2,105 @@ import {
   API_MODE,
   ApiError,
   extractBoardTextFromImage,
+  seedSampleLesson,
   generateLevelsFromText,
-  listDemoLessonPreset,
   listLessons,
-  getActiveLesson,
+  getLesson,
   createLesson,
   updateLessonLevels,
   publishLesson
 } from './api.js';
 
+import { createSpeechController } from './speech.js';
+
 const $ = id => document.getElementById(id);
 
-const LEVELS = Object.freeze(['basic', 'standard', 'advanced']);
-const SHARE_LEVELS = Object.freeze([...LEVELS, 'general']);
+const LEVELS = ['basic', 'standard', 'advanced'];
+const SHARE_LEVELS = [...LEVELS, 'general'];
 
-const SOURCES = Object.freeze({
+const LEVEL_LABELS = {
+  basic: 'Temel',
+  standard: 'Standart',
+  advanced: 'İleri'
+};
+
+const SOURCES = {
   text: 'Öğretmen metni',
   image: 'Tahta fotoğrafı',
   sample: 'Hazır örnek'
-});
+};
 
-const BOARD_ERRORS = Object.freeze({
-  wrong_result: 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin',
-  no_fraction_sum: 'Metinde kesir toplaması bulunamadı',
-  conflicting_sums: 'Tek bir işlem bırakın'
-});
-
-const ERROR_MESSAGES = Object.freeze({
-  invalid_lesson: 'Ders bilgilerini kontrol edin.',
-  incomplete_levels: 'Yayımlamak için eksik düzeyleri tamamlayın.',
+const ERROR_MESSAGES = {
+  wrong_result: 'Tahtadaki sonuç hatalı görünüyor. İşlemi ve sonucu kontrol edin.',
+  no_fraction_sum: 'Metinde kesir toplama işlemi bulunamadı. Örneğin 1/2 + 1/4 yazın.',
+  conflicting_sums: 'Birden fazla farklı işlem bulundu. Tahta metninde tek bir işlem bırakın.',
+  invalid_levels: 'Düzey içerikleri geçersiz. Üç düzeyin anlatımını kontrol edin.',
+  incomplete_levels: 'Dersi yayımlamak için üç düzeyin tamamını doldurun.',
+  already_published: 'Bu ders zaten yayımlanmış. Değişikliklerinizi yeni bir ders olarak yayımlayabilirsiniz.',
+  image_too_large: 'Görsel 10 MB sınırını aşıyor. Daha küçük bir görsel seçin.',
+  unsupported_image_format: 'Bu görsel biçimi desteklenmiyor. PNG, JPEG veya WebP biçiminde bir görsel seçin.',
+  unsupported_media_type: 'Bu görsel biçimi desteklenmiyor. PNG, JPEG veya WebP biçiminde bir görsel seçin.',
+  method_not_allowed: 'Bu işlem bu yöntemle desteklenmiyor.',
+  mime_mismatch: 'Dosyanın içeriği ile görsel biçimi uyuşmuyor. Geçerli bir görsel seçin.',
+  empty_image: 'Görsel boş veya seçilmemiş. Lütfen bir tahta fotoğrafı seçin.',
+  invalid_image: 'Görsel okunamadı. Daha net ve geçerli bir tahta fotoğrafı seçin.',
+  payload_too_large: 'Gönderilen içerik çok büyük. Metni kısaltın veya daha küçük bir görsel seçin.',
+  unauthorized: 'Öğretmen oturumunuz sona ermiş olabilir. Lütfen işlemi tekrar deneyin.',
+  forbidden: 'Bu derse erişme veya bu işlemi yapma yetkiniz bulunmuyor.',
+  network_error: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+  invalid_lesson: 'Ders bilgileri geçersiz. Tahta metnini ve düzey içeriklerini kontrol edin.',
+  not_found: 'Seçilen ders bulunamadı. Ders listesini yenileyip tekrar deneyin.',
   invalid_level: 'Geçerli bir düzey seçin.',
-  not_found: 'Seçilen konu bulunamadı.',
   not_published: 'Bu ders henüz yayımlanmadı.',
   invalid_session: 'Oturum geçersiz. Sayfayı yenileyip tekrar deneyin.',
-  unauthorized: 'Bu işlem için yetkiniz bulunmuyor.',
-  forbidden: 'Bu işlem için yetkiniz bulunmuyor.',
-  storage_error: 'Veriler kaydedilemedi. Tarayıcı depolama ayarlarını kontrol edin.',
-  storage_unavailable: 'Tarayıcı depolama alanına erişilemiyor.',
-  network_error: 'Bağlantı kurulamadı. Lütfen tekrar deneyin.',
-  timeout: 'İşlem zaman aşımına uğradı. Lütfen tekrar deneyin.'
-});
+  invalid_json: 'Gönderilen bilgiler okunamadı. Lütfen tekrar deneyin.',
+  invalid_request: 'İstek geçersiz. Girdiğiniz bilgileri kontrol edin.',
+  invalid_student: 'Öğrenci bilgilerini kontrol edin.',
+  invalid_answers: 'Yanıtlar geçersiz. Lütfen yanıtları kontrol edin.',
+  already_submitted: 'Bu çalışma daha önce teslim edilmiş.',
+  attempt_not_found: 'Öğrenci çalışması bulunamadı.',
+  lesson_not_found: 'Ders bulunamadı. Ders listesini yenileyin.',
+  rate_limited: 'Çok fazla istek gönderildi. Biraz bekleyip tekrar deneyin.',
+  too_many_requests: 'Çok fazla istek gönderildi. Biraz bekleyip tekrar deneyin.',
+  timeout: 'İşlem zaman aşımına uğradı. Lütfen tekrar deneyin.',
+  upstream_error: 'İçerik üretme hizmetine ulaşılamadı. Lütfen tekrar deneyin.',
+  ai_unavailable: 'İçerik üretme hizmeti şu anda kullanılamıyor. Daha sonra tekrar deneyin.',
+  ocr_failed: 'Tahta fotoğrafı okunamadı. Daha net bir fotoğraf seçin veya metni elle yazın.',
+  generation_failed: 'Düzeyler oluşturulamadı. Tahta metnini kontrol edip tekrar deneyin.',
+  storage_error: 'Ders kaydedilemedi. Lütfen tekrar deneyin.',
+  internal_error: 'Sunucuda bir hata oluştu. Lütfen tekrar deneyin.',
+  empty_board: 'Önce tahta metnini girin veya bir tahta fotoğrafı okutun.',
+  copy_failed: 'Bağlantı kopyalanamadı. Bağlantıyı seçip elle kopyalayabilirsiniz.'
+};
 
-const BUSY_MESSAGES = Object.freeze({
+const BOARD_ERRORS = new Set([
+  'wrong_result',
+  'no_fraction_sum',
+  'conflicting_sums',
+  'invalid_lesson',
+  'empty_board'
+]);
+
+const IMAGE_ERRORS = new Set([
+  'image_too_large',
+  'unsupported_image_format',
+  'mime_mismatch',
+  'empty_image',
+  'invalid_image',
+  'ocr_failed'
+]);
+
+const BUSY_MESSAGES = {
+  initialize: 'Dersler yükleniyor…',
+  select: 'Ders açılıyor…',
+  sample: 'Hazır örnek yükleniyor…',
   extract: 'Tahta okunuyor… İşlem 1 ila 40 saniye sürebilir.',
-  generate: 'Üç düzey oluşturuluyor… İşlem 1 ila 40 saniye sürebilir.'
-});
+  generate: 'Üç düzey oluşturuluyor… İşlem 1 ila 40 saniye sürebilir.',
+  publish: 'Ders kaydediliyor ve yayımlanıyor…'
+};
 
-const SAMPLE_WARNING =
-  'Hazır örnek her zaman 1/2 + 1/4 işlemini anlatır; tahtaya yazdığınız işlemden farklı olabilir.';
-
-const REVIEW_WARNING = 'Metni kontrol edin veya elle yazın';
-const DEFAULT_SUBJECT = 'Matematik';
 const NEW_LESSON = 'new';
+const DEFAULT_SUBJECT = 'Matematik';
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const main = $('ana-icerik');
@@ -63,40 +110,45 @@ const boardText = $('board-text');
 const imageInput = $('board-image-input');
 const uploadZone = $('upload-zone');
 const uploadPreview = $('upload-preview');
-const extractBtn = $('extract-btn');
-const clearImageBtn = $('clear-image-btn');
-const demoBtn = $('load-demo-btn');
-const generateBtn = $('generate-btn');
-const publishBtn = $('publish-btn');
-const sharePanel = $('share-panel');
-const shareGrid = $('share-grid');
-const busyBanner = $('busy-banner');
-const busyText = $('busy-text');
+const extractButton = $('extract-btn');
+const clearImageButton = $('clear-image-btn');
+const sampleButton = $('load-demo-btn');
+const generateButton = $('generate-btn');
+const publishButton = $('publish-btn');
 const reviewWarning = $('review-warning');
 const sampleWarning = $('sample-warning');
 const levelsError = $('levels-error');
+const sharePanel = $('share-panel');
+const busyBanner = $('busy-banner');
 const toast = $('toast');
 
 const fields = Object.fromEntries(
   LEVELS.map(level => [level, $(`level-${level}`)])
 );
 
+const speechButtons = Object.fromEntries(
+  LEVELS.map(level => [level, $(`speak-${level}-btn`)])
+);
+
+const copyButtons = Array.from(document.querySelectorAll('[data-copy]'));
+
 let lessons = [];
 let lesson = null;
 let source = 'text';
-let published = false;
-let busy = false;
-let busyAction = '';
-let selectedFile = null;
-let previewUrl = null;
-let toastTimer = null;
 let needsReview = false;
 let levelsTouched = false;
-let pendingFocus = null;
+let busy = false;
+let selectedImage = null;
+let previewUrl = '';
+let toastTimer = null;
+let speechState = {
+  status: 'idle',
+  activeLabel: '',
+  message: ''
+};
 
 function show(element, visible) {
   element.classList.toggle('hidden', !visible);
-  element.hidden = !visible;
 }
 
 function setMessage(id, message = '') {
@@ -108,72 +160,67 @@ function setMessage(id, message = '') {
 function clearMessages() {
   setMessage('status-alert');
   setMessage('error-alert');
+  boardText.removeAttribute('aria-invalid');
 }
 
 function showToast(message) {
   window.clearTimeout(toastTimer);
-
   toast.textContent = message;
   toast.classList.add('is-visible');
 
   toastTimer = window.setTimeout(() => {
     toast.classList.remove('is-visible');
     toast.textContent = '';
-  }, 3000);
+  }, 3200);
 }
 
 function requestFocus(element) {
-  if (busy) {
-    pendingFocus = element;
-    return;
-  }
+  if (!element) return;
 
-  element.focus();
+  window.requestAnimationFrame(() => {
+    if (!element.disabled) {
+      element.focus();
+    }
+  });
 }
 
-function focusBoard() {
-  show(boardText, true);
-  requestFocus(boardText);
+function errorMessage(error) {
+  const code = error?.code;
+
+  return Object.hasOwn(ERROR_MESSAGES, code)
+    ? ERROR_MESSAGES[code]
+    : ERROR_MESSAGES.internal_error;
 }
 
 function showError(error) {
   const code = error?.code;
 
-  if (Object.hasOwn(BOARD_ERRORS, code)) {
-    setMessage('error-alert', BOARD_ERRORS[code]);
+  setMessage('status-alert');
+  setMessage('error-alert', errorMessage(error));
+
+  if (BOARD_ERRORS.has(code)) {
     boardText.setAttribute('aria-invalid', 'true');
-    focusBoard();
+    requestFocus(boardText);
     return;
   }
 
-  if (code === 'incomplete_levels') {
+  if (code === 'invalid_levels' || code === 'incomplete_levels') {
     levelsTouched = true;
-    show(levelsError, true);
+    refresh();
 
     const missing = LEVELS.find(level => !fields[level].value.trim());
-
-    if (missing) {
-      requestFocus(fields[missing]);
-    }
-
-    setMessage('error-alert', ERROR_MESSAGES.incomplete_levels);
+    requestFocus(fields[missing ?? 'basic']);
     return;
   }
 
-  let message = 'İşlem tamamlanamadı. Lütfen tekrar deneyin.';
-
-  if (error instanceof ApiError && error.message && error.message !== code) {
-    message = error.message;
-  } else if (Object.hasOwn(ERROR_MESSAGES, code)) {
-    message = ERROR_MESSAGES[code];
+  if (IMAGE_ERRORS.has(code)) {
+    requestFocus(imageInput);
+    return;
   }
 
-  setMessage('error-alert', message);
-
-  if (code === 'invalid_lesson' && !boardText.value.trim()) {
-    boardText.setAttribute('aria-invalid', 'true');
-    focusBoard();
-  }
+  const alert = $('error-alert');
+  alert.setAttribute('tabindex', '-1');
+  requestFocus(alert);
 }
 
 function readLevels() {
@@ -185,7 +232,6 @@ function readLevels() {
 function writeLevels(levels = {}) {
   for (const level of LEVELS) {
     fields[level].value = levels?.[level] ?? '';
-    fields[level].removeAttribute('aria-invalid');
   }
 }
 
@@ -193,16 +239,114 @@ function hasAllLevels() {
   return LEVELS.every(level => Boolean(fields[level].value.trim()));
 }
 
-function updateStepper() {
-  const hasText = Boolean(boardText.value.trim());
-  const hasLevels = LEVELS.some(level => Boolean(fields[level].value.trim()));
-  const complete = hasAllLevels();
+function hasChanges() {
+  if (!lesson) return true;
 
-  const current = !hasText || !hasLevels ? 1 : complete ? 3 : 2;
+  if (boardText.value.trim() !== String(lesson.text ?? '').trim()) {
+    return true;
+  }
+
+  return LEVELS.some(level =>
+    fields[level].value.trim() !== String(lesson.levels?.[level] ?? '').trim()
+  );
+}
+
+function isPublished() {
+  return Boolean(
+    lesson?.id &&
+    lesson.status === 'published' &&
+    !hasChanges()
+  );
+}
+
+function updateSpeechButtons() {
+  for (const level of LEVELS) {
+    const button = speechButtons[level];
+    const label = LEVEL_LABELS[level];
+    const active = (
+      speechState.activeLabel === label &&
+      ['speaking', 'paused'].includes(speechState.status)
+    );
+
+    const caption = active ? 'Durdur' : 'Dinle';
+    const icon = button.querySelector('svg');
+
+    if (icon) {
+      button.replaceChildren(icon, document.createTextNode(` ${caption}`));
+    } else {
+      button.textContent = caption;
+    }
+
+    button.classList.toggle('is-speaking', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.setAttribute(
+      'aria-label',
+      active
+        ? `${label} düzeyinin sesli okumasını durdur`
+        : `${label} düzey anlatımını dinle`
+    );
+
+    button.disabled = (
+      busy ||
+      speechState.status === 'unsupported' ||
+      !fields[level].value.trim()
+    );
+
+    if (speechState.status === 'unsupported') {
+      button.title = speechState.message;
+    } else {
+      button.removeAttribute('title');
+    }
+  }
+}
+
+const speech = createSpeechController({
+  onStateChange(state) {
+    speechState = state;
+    updateSpeechButtons();
+
+    if (state.status === 'error') {
+      showToast(state.message);
+    }
+  }
+});
+
+function stopSpeech() {
+  if (['speaking', 'paused'].includes(speechState.status)) {
+    speech.stop();
+  }
+}
+
+function toggleSpeech(level) {
+  if (busy) return;
+
+  const label = LEVEL_LABELS[level];
+  const text = fields[level].value.trim();
+
+  if (
+    speechState.activeLabel === label &&
+    ['speaking', 'paused'].includes(speechState.status)
+  ) {
+    speech.stop();
+    return;
+  }
+
+  if (!text) {
+    showToast('Önce bu düzeyin anlatımını doldurun.');
+    return;
+  }
+
+  speech.speak(text, { label });
+}
+
+function updateStepper() {
+  const published = isPublished();
+  const hasLevels = LEVELS.some(level => fields[level].value.trim());
+  const current = published || hasAllLevels() ? 3 : hasLevels ? 2 : 1;
 
   for (let index = 1; index <= 3; index += 1) {
     const step = $(`step-${index}`);
-    const active = index === current && !published;
+    const active = index === current;
 
     step.classList.toggle('is-active', active);
     step.classList.toggle('is-done', published || index < current);
@@ -215,51 +359,77 @@ function updateStepper() {
   }
 }
 
+function lessonUrl(page, lessonId, level) {
+  const url = new URL(page, window.location.href);
+
+  if (lessonId) {
+    url.searchParams.set('lesson', lessonId);
+  }
+
+  if (level && level !== 'general') {
+    url.searchParams.set('level', level);
+  }
+
+  return url.href;
+}
+
+function updateNavigation(lessonId) {
+  $('student-link').href = lessonUrl('./ogrenci.html', lessonId);
+  $('summary-link').href = lessonUrl('./sinif-ozeti.html', lessonId);
+  $('summary-cta').href = lessonUrl('./sinif-ozeti.html', lessonId);
+}
+
+function renderShareCards(lessonId) {
+  for (const level of SHARE_LEVELS) {
+    const url = lessonUrl('./ogrenci.html', lessonId, level);
+    const link = $(`share-${level}`);
+
+    link.href = url;
+    link.textContent = url;
+    $(`open-${level}`).href = url;
+  }
+}
+
 function updateControls() {
-  for (const control of main.querySelectorAll('button, input, select, textarea')) {
-    control.disabled = busy;
-  }
+  const published = isPublished();
+  const hasText = Boolean(boardText.value.trim());
 
-  boardText.readOnly = busy;
-
-  for (const level of LEVELS) {
-    fields[level].readOnly = busy;
-  }
-
-  extractBtn.disabled = busy || !selectedFile;
-  clearImageBtn.disabled = busy || !selectedFile;
-
-  publishBtn.disabled =
-    busy ||
-    published ||
-    !boardText.value.trim() ||
-    !hasAllLevels();
+  main.setAttribute('aria-busy', String(busy));
+  subjectSelect.disabled = busy;
+  lessonSelect.disabled = busy;
+  boardText.disabled = busy;
+  imageInput.disabled = busy;
+  extractButton.disabled = busy || !selectedImage;
+  clearImageButton.disabled = busy || !selectedImage;
+  sampleButton.disabled = busy;
+  generateButton.disabled = busy || !hasText;
+  publishButton.disabled = busy || !hasText || !hasAllLevels() || published;
 
   uploadZone.setAttribute('aria-disabled', String(busy));
-  main.setAttribute('aria-busy', String(busy));
-
-  const message = BUSY_MESSAGES[busyAction] ?? '';
-
-  if (message) {
-    busyText.textContent = message;
-  }
-
-  show(busyBanner, busy && Boolean(message));
 
   if (busy) {
     uploadZone.classList.remove('is-dragover');
   }
+
+  for (const level of LEVELS) {
+    fields[level].disabled = busy;
+  }
+
+  for (const button of copyButtons) {
+    button.disabled = busy || !published;
+  }
+
+  updateSpeechButtons();
 }
 
 function refresh() {
+  const published = isPublished();
+
   $('source-badge').textContent = Object.hasOwn(SOURCES, source)
     ? SOURCES[source]
     : SOURCES.text;
 
-  sampleWarning.textContent = SAMPLE_WARNING;
   show(sampleWarning, source === 'sample');
-
-  reviewWarning.textContent = REVIEW_WARNING;
   show(reviewWarning, needsReview);
 
   let readyCount = 0;
@@ -289,27 +459,31 @@ function refresh() {
     readyCount < LEVELS.length && (levelsTouched || readyCount > 0)
   );
 
-  const statusBadge = $('lesson-status-badge');
+  const badge = $('lesson-status-badge');
 
-  statusBadge.textContent = published ? 'Yayımlandı' : 'Taslak';
-  statusBadge.className = `badge ${published ? 'badge-success' : 'badge-draft'}`;
+  badge.textContent = published ? 'Yayımlandı' : 'Taslak';
+  badge.className = `badge ${published ? 'badge-success' : 'badge-draft'}`;
 
-  show(sharePanel, published && Boolean(lesson?.id));
+  show(sharePanel, published);
 
+  if (published) {
+    renderShareCards(lesson.id);
+  }
+
+  updateNavigation(published ? lesson.id : null);
   updateStepper();
   updateControls();
 }
 
 async function runAction(action, actionName = '') {
-  if (busy) {
-    return;
-  }
+  if (busy) return;
 
   busy = true;
-  busyAction = actionName;
-  pendingFocus = null;
-
+  stopSpeech();
   clearMessages();
+
+  $('busy-text').textContent = BUSY_MESSAGES[actionName] ?? 'İşlem sürüyor…';
+  show(busyBanner, true);
   updateControls();
 
   try {
@@ -318,519 +492,382 @@ async function runAction(action, actionName = '') {
     showError(error);
   } finally {
     busy = false;
-    busyAction = '';
-
+    show(busyBanner, false);
     refresh();
-
-    const target = pendingFocus;
-    pendingFocus = null;
-
-    if (target) {
-      target.focus();
-    }
   }
-}
-
-function lessonUrl(page, lessonId, level) {
-  const url = new URL(page, window.location.href);
-
-  if (lessonId) {
-    url.searchParams.set('lesson', lessonId);
-  }
-
-  if (LEVELS.includes(level)) {
-    url.searchParams.set('level', level);
-  }
-
-  return url.href;
-}
-
-function updateNavigation(lessonId) {
-  const studentUrl = lessonUrl('./ogrenci.html', lessonId);
-  const summaryUrl = lessonUrl('./sinif-ozeti.html', lessonId);
-
-  $('student-link').href = studentUrl;
-  $('summary-link').href = summaryUrl;
-  $('summary-cta').href = summaryUrl;
-}
-
-function renderShareCards(lessonId) {
-  updateNavigation(lessonId);
-
-  for (const level of SHARE_LEVELS) {
-    const url = lessonUrl('./ogrenci.html', lessonId, level);
-    const shareLink = $(`share-${level}`);
-    const openLink = $(`open-${level}`);
-
-    shareLink.href = url;
-    shareLink.textContent = url;
-
-    openLink.href = url;
-    openLink.target = '_blank';
-    openLink.rel = 'noopener noreferrer';
-  }
-}
-
-function markDraft() {
-  published = false;
-
-  clearMessages();
-  updateNavigation(lesson?.id);
-  refresh();
 }
 
 function createOption(value, label) {
   const option = document.createElement('option');
-
-  option.value = value;
+  option.value = String(value);
   option.textContent = label;
-
   return option;
 }
 
 function renderSubjects(selectedSubject = DEFAULT_SUBJECT) {
-  const subjects = new Set([DEFAULT_SUBJECT]);
+  const subjects = new Set([
+    DEFAULT_SUBJECT,
+    ...lessons.map(item => item.subject || DEFAULT_SUBJECT),
+    selectedSubject
+  ]);
 
-  for (const item of lessons) {
-    if (typeof item.subject === 'string' && item.subject.trim()) {
-      subjects.add(item.subject.trim());
-    }
-  }
+  subjectSelect.replaceChildren(
+    ...Array.from(subjects, subject => createOption(subject, subject))
+  );
 
-  if (selectedSubject) {
-    subjects.add(selectedSubject);
-  }
-
-  const fragment = document.createDocumentFragment();
-
-  for (const subject of subjects) {
-    fragment.append(createOption(subject, subject));
-  }
-
-  subjectSelect.replaceChildren(fragment);
-  subjectSelect.value = selectedSubject || DEFAULT_SUBJECT;
+  subjectSelect.value = selectedSubject;
 }
 
 function renderLessons(selectedId = NEW_LESSON) {
-  const fragment = document.createDocumentFragment();
   const subject = subjectSelect.value || DEFAULT_SUBJECT;
-
-  fragment.append(createOption(NEW_LESSON, 'Yeni konu oluştur'));
+  const options = [createOption(NEW_LESSON, 'Yeni konu oluştur')];
 
   for (const item of lessons) {
-    if ((item.subject || DEFAULT_SUBJECT) !== subject) {
-      continue;
-    }
+    if ((item.subject || DEFAULT_SUBJECT) !== subject) continue;
 
-    const title =
-      item.title?.trim() ||
-      item.text?.trim().split(/\r?\n/)[0]?.slice(0, 80) ||
-      'Başlıksız konu';
+    const title = item.title || String(item.text ?? '').split(/\r?\n/)[0] || 'İsimsiz ders';
+    const status = item.status === 'published' ? 'Yayımlandı' : 'Taslak';
 
-    fragment.append(createOption(item.id, title));
+    options.push(createOption(item.id, `${title} — ${status}`));
   }
 
-  lessonSelect.replaceChildren(fragment);
+  lessonSelect.replaceChildren(...options);
 
-  const exists = Array.from(lessonSelect.options).some(
-    option => option.value === selectedId
-  );
+  const selected = String(selectedId ?? NEW_LESSON);
 
-  lessonSelect.value = exists ? selectedId : NEW_LESSON;
+  lessonSelect.value = options.some(option => option.value === selected)
+    ? selected
+    : NEW_LESSON;
 }
 
-async function refreshLessonList(
-  selectedId = lesson?.id ?? NEW_LESSON,
-  selectedSubject = subjectSelect.value || DEFAULT_SUBJECT
-) {
-  const result = await listLessons();
+function rememberLesson(data) {
+  const index = lessons.findIndex(item => String(item.id) === String(data.id));
 
-  lessons = Array.isArray(result.lessons) ? result.lessons : [];
+  if (index < 0) {
+    lessons.unshift(data);
+  } else {
+    lessons[index] = { ...lessons[index], ...data };
+  }
+}
 
-  renderSubjects(selectedSubject);
-  renderLessons(selectedId);
+async function refreshLessonList() {
+  try {
+    const result = await listLessons();
+    lessons = result.lessons;
+
+    if (lesson?.id) {
+      rememberLesson(lesson);
+    }
+  } catch (error) {
+    setMessage(
+      'error-alert',
+      `Ders işlemi tamamlandı ancak ders listesi yenilenemedi. ${errorMessage(error)}`
+    );
+  }
+
+  renderSubjects(lesson?.subject || DEFAULT_SUBJECT);
+  renderLessons(lesson?.id ?? NEW_LESSON);
 }
 
 function revokePreview() {
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl);
-    previewUrl = null;
+    previewUrl = '';
   }
 }
 
 function clearImage() {
   revokePreview();
-
-  selectedFile = null;
+  selectedImage = null;
   imageInput.value = '';
-
   uploadPreview.removeAttribute('src');
   show(uploadPreview, false);
-
   uploadZone.classList.remove('is-dragover');
-
   updateControls();
 }
 
 function selectImage(file) {
-  if (busy || !file) {
-    return;
-  }
+  if (busy || !file) return;
 
   clearMessages();
 
-  if (!/^image\/[a-z0-9.+-]+$/i.test(file.type || '')) {
-    imageInput.value = '';
-    setMessage('error-alert', 'Lütfen geçerli bir görsel dosyası seçin.');
-    return;
+  try {
+    if (!file.size) {
+      throw new ApiError('empty_image');
+    }
+
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(String(file.type ?? '').toLowerCase())) {
+      throw new ApiError('unsupported_image_format');
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      throw new ApiError('image_too_large');
+    }
+
+    revokePreview();
+    selectedImage = file;
+    previewUrl = URL.createObjectURL(file);
+    uploadPreview.src = previewUrl;
+    uploadPreview.alt = `Tahta fotoğrafı ön izlemesi: ${file.name}`;
+    show(uploadPreview, true);
+
+    setMessage(
+      'status-alert',
+      'Fotoğraf seçildi. Metni aktarmak için Tahtayı Oku düğmesine basın.'
+    );
+  } catch (error) {
+    clearImage();
+    showError(error);
   }
-
-  if (!Number.isSafeInteger(file.size) || file.size <= 0) {
-    imageInput.value = '';
-    setMessage('error-alert', 'Seçilen görsel boş veya dosya boyutu geçersiz.');
-    return;
-  }
-
-  if (file.size > MAX_IMAGE_BYTES) {
-    imageInput.value = '';
-    setMessage('error-alert', 'Görsel boyutu en fazla 10 MB olabilir.');
-    return;
-  }
-
-  revokePreview();
-
-  selectedFile = file;
-  previewUrl = URL.createObjectURL(file);
-
-  uploadPreview.src = previewUrl;
-  uploadPreview.alt = `Tahta fotoğrafı ön izlemesi: ${file.name || 'Görsel'}`;
-
-  show(uploadPreview, true);
-
-  setMessage(
-    'status-alert',
-    'Fotoğraf hazır. Metni çıkarmak için Fotoğraftan Metin Çıkar düğmesine basın.'
-  );
 
   updateControls();
 }
 
-function fillLesson(data) {
-  clearImage();
+function fillLesson(data, { keepImage = false } = {}) {
+  stopSpeech();
 
-  lesson = data.id ? data : null;
-  published = false;
-  needsReview = false;
-  levelsTouched = false;
+  if (!keepImage) {
+    clearImage();
+  }
 
-  source = data.source ?? 'text';
+  lesson = {
+    ...data,
+    levels: { ...data.levels }
+  };
 
   boardText.value = data.text ?? '';
-  boardText.removeAttribute('aria-invalid');
-
   writeLevels(data.levels);
 
-  renderSubjects(data.subject || DEFAULT_SUBJECT);
-  renderLessons(data.id ?? NEW_LESSON);
+  source = data.source ?? 'text';
+  needsReview = Boolean(data.needsReview);
+  levelsTouched = false;
 
-  updateNavigation(data.id);
+  rememberLesson(lesson);
+  renderSubjects(data.subject || DEFAULT_SUBJECT);
+  renderLessons(data.id);
   refresh();
 }
 
 function startNewLesson() {
-  const subject = subjectSelect.value || DEFAULT_SUBJECT;
-
+  stopSpeech();
   clearImage();
+  clearMessages();
 
   lesson = null;
-  published = false;
+  source = 'text';
   needsReview = false;
   levelsTouched = false;
-  source = 'text';
 
   boardText.value = '';
-  boardText.removeAttribute('aria-invalid');
-
   writeLevels();
-
-  renderSubjects(subject);
   renderLessons(NEW_LESSON);
-
-  updateNavigation();
   refresh();
-  focusBoard();
 }
 
 async function selectLesson(lessonId) {
-  if (lessonId === NEW_LESSON) {
+  if (!lessonId || lessonId === NEW_LESSON) {
     startNewLesson();
+    requestFocus(boardText);
     return;
   }
 
-  const previousId = lesson?.id ?? NEW_LESSON;
-  const previousSubject = lesson?.subject ?? subjectSelect.value;
-
   try {
-    const selected = await getActiveLesson(lessonId);
-
-    if (!selected || selected.id !== lessonId) {
-      throw new ApiError('not_found');
-    }
-
-    fillLesson(selected);
+    const data = await getLesson(lessonId);
+    fillLesson(data);
 
     setMessage(
       'status-alert',
-      'Kayıtlı konu yüklendi. İçeriği inceleyebilir ve düzenleyebilirsiniz.'
+      data.status === 'published'
+        ? 'Yayımlanmış ders açıldı. Öğrenci bağlantıları hazır.'
+        : 'Taslak ders açıldı. İçerikleri düzenleyip yayımlayabilirsiniz.'
     );
   } catch (error) {
-    renderSubjects(previousSubject);
-    renderLessons(previousId);
+    renderSubjects(lesson?.subject || DEFAULT_SUBJECT);
+    renderLessons(lesson?.id ?? NEW_LESSON);
     throw error;
   }
 }
 
 async function extractImage() {
-  if (!selectedFile) {
-    setMessage('error-alert', 'Önce bir tahta fotoğrafı seçin.');
-    requestFocus(imageInput);
-    return;
+  if (!selectedImage) {
+    throw new ApiError('empty_image');
   }
 
-  const result = await extractBoardTextFromImage(selectedFile);
+  const result = await extractBoardTextFromImage(selectedImage);
 
-  boardText.value = typeof result.text === 'string' ? result.text : '';
-  boardText.removeAttribute('aria-invalid');
+  lesson = null;
+  boardText.value = result.text ?? '';
+  writeLevels();
 
   source = result.source ?? 'image';
-  published = false;
-  needsReview = result.needsReview === true;
+  needsReview = Boolean(result.needsReview) || !boardText.value.trim();
   levelsTouched = false;
 
-  writeLevels();
-  updateNavigation(lesson?.id);
-
-  if (needsReview) {
-    reviewWarning.textContent = REVIEW_WARNING;
-    show(reviewWarning, true);
-    focusBoard();
-    return;
-  }
-
-  if (!boardText.value.trim()) {
-    needsReview = true;
-    show(reviewWarning, true);
-    focusBoard();
-    return;
-  }
-
-  setMessage('status-alert', 'Tahta metni çıkarıldı. Metni kontrol edip düzenleyebilirsiniz.');
-  focusBoard();
-}
-
-async function loadDemoPreset() {
-  const preset = await listDemoLessonPreset();
-
-  fillLesson({
-    subject: preset.subject || DEFAULT_SUBJECT,
-    text: preset.text,
-    levels: preset.levels,
-    source: preset.source ?? 'sample'
-  });
+  renderLessons(NEW_LESSON);
+  refresh();
 
   setMessage(
     'status-alert',
-    'Hazır örnek yüklendi. Üç düzeyi inceleyebilir ve düzenleyebilirsiniz.'
+    needsReview
+      ? 'Fotoğraf işlendi. Tahta metnini kontrol edin veya elle tamamlayın.'
+      : 'Tahta metni aktarıldı. Metni kontrol edip üç düzey oluşturabilirsiniz.'
   );
 
-  focusBoard();
+  requestFocus(boardText);
+}
+
+async function loadSample() {
+  const data = await seedSampleLesson();
+
+  fillLesson(data);
+
+  setMessage(
+    'status-alert',
+    'Hazır örnek yüklendi ve yayımlandı. Öğrenci bağlantıları hazır.'
+  );
+
+  await refreshLessonList();
 }
 
 async function generateLevels() {
   const text = boardText.value.trim();
 
   if (!text) {
-    boardText.setAttribute('aria-invalid', 'true');
-
-    if (needsReview) {
-      show(reviewWarning, true);
-    } else {
-      setMessage('error-alert', 'Önce tahta metnini girin.');
-    }
-
-    focusBoard();
-    return;
+    throw new ApiError('empty_board');
   }
 
-  published = false;
-  show(sharePanel, false);
+  const data = await generateLevelsFromText(text);
 
-  boardText.removeAttribute('aria-invalid');
+  fillLesson(data, { keepImage: true });
 
-  const result = await generateLevelsFromText(text);
-
-  writeLevels(result.levels);
-
-  source = result.source ?? 'text';
-  needsReview = false;
   levelsTouched = true;
-
-  updateNavigation(lesson?.id);
-
-  if (!hasAllLevels()) {
-    show(levelsError, true);
-
-    const missing = LEVELS.find(level => !fields[level].value.trim());
-
-    if (missing) {
-      requestFocus(fields[missing]);
-    }
-
-    return;
-  }
+  needsReview = false;
+  refresh();
 
   setMessage(
     'status-alert',
-    'Üç düzey oluşturuldu. Yayımlamadan önce anlatımları kontrol edin.'
+    hasAllLevels()
+      ? 'Üç düzey oluşturuldu ve taslak kaydedildi. Anlatımları kontrol edip dersi yayımlayabilirsiniz.'
+      : 'Taslak kaydedildi. Yayımlamadan önce eksik düzeyleri tamamlayın.'
   );
 
-  requestFocus(fields.basic);
+  await refreshLessonList();
+
+  const missing = LEVELS.find(level => !fields[level].value.trim());
+  requestFocus(fields[missing ?? 'basic']);
 }
 
 async function publish() {
   const text = boardText.value.trim();
   const levels = readLevels();
-  const subject = subjectSelect.value || DEFAULT_SUBJECT;
-
-  published = false;
-  show(sharePanel, false);
-
-  if (!text) {
-    boardText.setAttribute('aria-invalid', 'true');
-    setMessage('error-alert', 'Önce tahta metnini girin.');
-    focusBoard();
-    return;
-  }
 
   levelsTouched = true;
+
+  if (!text) {
+    throw new ApiError('empty_board');
+  }
 
   if (!hasAllLevels()) {
     throw new ApiError('incomplete_levels');
   }
 
-  const payload = {
-    subject,
-    text,
-    levels,
-    source
-  };
+  if (isPublished()) {
+    setMessage('status-alert', 'Bu ders zaten yayımlandı. Öğrenci bağlantıları hazır.');
+    return;
+  }
 
-  if (lesson?.id) {
-    lesson = await updateLessonLevels({
+  const changed = hasChanges();
+  let draft = lesson;
+
+  if (!lesson?.id || lesson.status === 'published') {
+    draft = await createLesson({ text, levels });
+    fillLesson(draft, { keepImage: true });
+  } else if (changed) {
+    draft = await updateLessonLevels({
       lessonId: lesson.id,
-      ...payload
+      text,
+      levels
     });
-  } else {
-    lesson = await createLesson(payload);
+
+    fillLesson(draft, { keepImage: true });
   }
 
-  const localEntry = {
-    ...lesson,
-    title: text.split(/\r?\n/)[0].slice(0, 80)
-  };
-
-  const existingIndex = lessons.findIndex(item => item.id === lesson.id);
-
-  if (existingIndex === -1) {
-    lessons.unshift(localEntry);
-  } else {
-    lessons[existingIndex] = localEntry;
+  if (!draft?.id) {
+    throw new ApiError('invalid_lesson');
   }
 
-  renderSubjects(subject);
-  renderLessons(lesson.id);
-  updateNavigation(lesson.id);
+  const result = await publishLesson({ lessonId: draft.id });
 
-  const result = await publishLesson({ lessonId: lesson.id });
+  fillLesson({
+    ...draft,
+    ...result,
+    id: result.id ?? draft.id,
+    text: result.text ?? draft.text ?? text,
+    levels: result.levels ?? draft.levels ?? levels,
+    status: result.status ?? 'published'
+  }, { keepImage: true });
 
-  if (result?.status !== 'published' || result.id !== lesson.id) {
-    throw new ApiError('publish_failed', 'Ders yayımlanamadı. Lütfen tekrar deneyin.');
+  setMessage(
+    'status-alert',
+    'Ders yayımlandı. Öğrenci bağlantılarını kopyalayıp paylaşabilirsiniz.'
+  );
+
+  showToast('Ders başarıyla yayımlandı.');
+
+  await refreshLessonList();
+
+  if (isPublished()) {
+    sharePanel.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest'
+    });
   }
-
-  lesson = {
-    ...lesson,
-    status: result.status,
-    publishedAt: result.publishedAt
-  };
-
-  published = true;
-
-  renderShareCards(lesson.id);
-  show(sharePanel, true);
-
-  setMessage('status-alert', 'Ders başarıyla yayımlandı.');
-  showToast('Ders yayımlandı.');
-
-  try {
-    await refreshLessonList(lesson.id, subject);
-  } catch (error) {
-    console.warn('Konu listesi yenilenemedi.', error);
-
-    setMessage(
-      'status-alert',
-      'Ders yayımlandı. Konu listesi yenilenemedi.'
-    );
-  }
-
-  requestFocus($('share-general'));
 }
 
 function fallbackCopy(text) {
-  const temporary = document.createElement('textarea');
   const previousFocus = document.activeElement;
+  const textarea = document.createElement('textarea');
 
-  temporary.value = text;
-  temporary.readOnly = true;
-  temporary.className = 'sr-only';
-  temporary.setAttribute('aria-label', 'Kopyalanacak bağlantı');
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  textarea.style.top = '0';
+  textarea.style.opacity = '0';
 
-  document.body.append(temporary);
+  document.body.append(textarea);
 
   try {
-    temporary.focus();
-    temporary.select();
-    temporary.setSelectionRange(0, text.length);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
 
-    return typeof document.execCommand === 'function'
-      && document.execCommand('copy');
+    return (
+      typeof document.execCommand === 'function' &&
+      document.execCommand('copy')
+    );
   } catch {
     return false;
   } finally {
-    temporary.remove();
-
-    if (previousFocus instanceof HTMLElement) {
-      previousFocus.focus();
-    }
+    textarea.remove();
+    previousFocus?.focus?.({ preventScroll: true });
   }
 }
 
 async function copyLink(level) {
-  if (busy || !published || !SHARE_LEVELS.includes(level)) {
-    return;
-  }
+  if (!isPublished() || !SHARE_LEVELS.includes(level)) return;
 
   const link = $(`share-${level}`);
   const text = link.href;
-
   let copied = false;
 
-  try {
-    if (navigator.clipboard?.writeText) {
+  if (navigator.clipboard?.writeText) {
+    try {
       await navigator.clipboard.writeText(text);
       copied = true;
+    } catch {
+      copied = false;
     }
-  } catch {
-    copied = false;
   }
 
   if (!copied) {
@@ -838,7 +875,8 @@ async function copyLink(level) {
   }
 
   if (copied) {
-    showToast('Bağlantı kopyalandı.');
+    const label = level === 'general' ? 'Genel ders' : LEVEL_LABELS[level];
+    showToast(`${label} bağlantısı kopyalandı.`);
     return;
   }
 
@@ -846,30 +884,24 @@ async function copyLink(level) {
 
   if (selection) {
     const range = document.createRange();
-
     range.selectNodeContents(link);
     selection.removeAllRanges();
     selection.addRange(range);
   }
 
-  link.focus();
-
-  showToast('Bağlantıyı seçip elle kopyalayabilirsiniz.');
+  setMessage('error-alert', ERROR_MESSAGES.copy_failed);
 }
 
 subjectSelect.addEventListener('change', () => {
-  if (busy) {
-    return;
-  }
+  if (busy) return;
 
-  clearMessages();
   startNewLesson();
+  requestFocus(boardText);
 });
 
 lessonSelect.addEventListener('change', () => {
   const lessonId = lessonSelect.value;
-
-  runAction(() => selectLesson(lessonId));
+  void runAction(() => selectLesson(lessonId), 'select');
 });
 
 imageInput.addEventListener('change', () => {
@@ -883,7 +915,6 @@ imageInput.addEventListener('change', () => {
 for (const eventName of ['dragenter', 'dragover']) {
   uploadZone.addEventListener(eventName, event => {
     event.preventDefault();
-    event.stopPropagation();
 
     if (busy) {
       if (event.dataTransfer) {
@@ -901,31 +932,17 @@ for (const eventName of ['dragenter', 'dragover']) {
   });
 }
 
-for (const eventName of ['dragleave', 'dragend']) {
-  uploadZone.addEventListener(eventName, event => {
-    event.preventDefault();
-    event.stopPropagation();
-
-    if (
-      event.relatedTarget instanceof Node &&
-      uploadZone.contains(event.relatedTarget)
-    ) {
-      return;
-    }
-
+uploadZone.addEventListener('dragleave', event => {
+  if (!uploadZone.contains(event.relatedTarget)) {
     uploadZone.classList.remove('is-dragover');
-  });
-}
+  }
+});
 
 uploadZone.addEventListener('drop', event => {
   event.preventDefault();
-  event.stopPropagation();
-
   uploadZone.classList.remove('is-dragover');
 
-  if (busy) {
-    return;
-  }
+  if (busy) return;
 
   const file = event.dataTransfer?.files?.[0];
 
@@ -935,90 +952,73 @@ uploadZone.addEventListener('drop', event => {
   }
 });
 
-uploadZone.addEventListener('click', event => {
-  if (busy) {
-    event.preventDefault();
-  }
-});
-
-clearImageBtn.addEventListener('click', () => {
-  if (busy) {
-    return;
-  }
+clearImageButton.addEventListener('click', () => {
+  if (busy) return;
 
   clearImage();
   clearMessages();
 
-  setMessage('status-alert', 'Fotoğraf kaldırıldı.');
-  imageInput.focus();
+  setMessage('status-alert', 'Seçilen fotoğraf kaldırıldı.');
 });
 
-extractBtn.addEventListener('click', () => {
-  runAction(extractImage, 'extract');
+extractButton.addEventListener('click', () => {
+  void runAction(extractImage, 'extract');
 });
 
-demoBtn.addEventListener('click', () => {
-  runAction(loadDemoPreset);
+sampleButton.addEventListener('click', () => {
+  void runAction(loadSample, 'sample');
 });
 
-generateBtn.addEventListener('click', () => {
-  runAction(generateLevels, 'generate');
+generateButton.addEventListener('click', () => {
+  void runAction(generateLevels, 'generate');
 });
 
-publishBtn.addEventListener('click', () => {
-  runAction(publish, 'publish');
+publishButton.addEventListener('click', () => {
+  void runAction(publish, 'publish');
 });
 
 boardText.addEventListener('input', () => {
-  if (busy) {
-    return;
-  }
+  stopSpeech();
+  clearMessages();
 
-  boardText.removeAttribute('aria-invalid');
   needsReview = false;
 
-  if (source !== 'sample' || !LEVELS.some(level => fields[level].value.trim())) {
+  if (source === 'sample' || !boardText.value.trim()) {
     source = 'text';
   }
 
-  markDraft();
+  if (lesson && boardText.value.trim() === String(lesson.text ?? '').trim()) {
+    source = lesson.source ?? 'text';
+  }
+
+  refresh();
 });
 
 for (const level of LEVELS) {
   fields[level].addEventListener('input', () => {
-    if (busy) {
-      return;
-    }
-
+    stopSpeech();
+    clearMessages();
     levelsTouched = true;
+    refresh();
+  });
 
-    if (source === 'sample' && !LEVELS.some(key => fields[key].value.trim())) {
-      source = 'text';
-    }
-
-    markDraft();
+  speechButtons[level].addEventListener('click', () => {
+    toggleSpeech(level);
   });
 }
 
-shareGrid.addEventListener('click', event => {
-  if (!(event.target instanceof Element)) {
-    return;
-  }
-
-  const button = event.target.closest('button[data-copy]');
-
-  if (button && shareGrid.contains(button)) {
+for (const button of copyButtons) {
+  button.addEventListener('click', () => {
     void copyLink(button.dataset.copy);
-  }
-});
+  });
+}
 
-window.addEventListener('pagehide', revokePreview);
+window.addEventListener('pagehide', event => {
+  stopSpeech();
 
-window.addEventListener('pageshow', event => {
-  if (event.persisted && selectedFile && !previewUrl) {
-    previewUrl = URL.createObjectURL(selectedFile);
-    uploadPreview.src = previewUrl;
-    show(uploadPreview, true);
+  if (!event.persisted) {
+    revokePreview();
+    window.clearTimeout(toastTimer);
   }
 });
 
@@ -1031,71 +1031,41 @@ async function registerServiceWorker() {
   }
 
   try {
-    const registration = await navigator.serviceWorker.getRegistration(
-      new URL('./', window.location.href).href
-    );
-
-    if (registration) {
-      return;
-    }
-
-    const inlineRegistration = Array.from(
-      document.querySelectorAll('script[type="module"]:not([src])')
-    ).some(script =>
-      /navigator\.serviceWorker\.register\s*\(\s*['"]\.\/sw\.js['"]/.test(
-        script.textContent
-      )
-    );
-
-    if (!inlineRegistration) {
-      await navigator.serviceWorker.register('./sw.js');
-    }
+    await navigator.serviceWorker.register('./sw.js');
   } catch (error) {
-    console.warn('Servis çalışanı kaydedilemedi.', error);
+    console.warn('Çevrimdışı kullanım desteği başlatılamadı.', error);
   }
 }
 
 async function initialize() {
-  const requestedId = new URL(window.location.href).searchParams.get('lesson');
+  $('mode-badge').textContent = API_MODE === 'api'
+    ? 'Canlı Bağlantı'
+    : 'Çevrimdışı';
 
-  await refreshLessonList();
+  renderSubjects();
+  startNewLesson();
 
-  if (requestedId === NEW_LESSON) {
+  const { lessons: availableLessons } = await listLessons();
+
+  lessons = availableLessons;
+  renderSubjects();
+  renderLessons();
+
+  if (lessons.length === 0) {
     startNewLesson();
     return;
   }
 
-  const requestedExists = requestedId
-    && lessons.some(item => item.id === requestedId);
+  const requestedId = new URL(window.location.href).searchParams.get('lesson');
 
-  const activeLesson = await getActiveLesson(
-    requestedExists ? requestedId : undefined
-  );
+  const selected = lessons.find(item => String(item.id) === requestedId)
+    ?? lessons[0];
 
-  if (activeLesson?.id) {
-    fillLesson(activeLesson);
-  } else {
-    startNewLesson();
-  }
+  const data = await getLesson(selected.id);
 
-  if (requestedId && !requestedExists) {
-    setMessage(
-      'status-alert',
-      'İstenen konu bulunamadı. Varsayılan konu açıldı.'
-    );
-  }
+  fillLesson(data);
+  clearMessages();
 }
 
-$('mode-badge').textContent = API_MODE === 'mock'
-  ? 'Örnek Veri Modu'
-  : 'Canlı Veri Modu';
-
-refresh();
-
-void runAction(initialize);
-
-if (document.readyState === 'complete') {
-  void registerServiceWorker();
-} else {
-  window.addEventListener('load', registerServiceWorker, { once: true });
-}
+void registerServiceWorker();
+void runAction(initialize, 'initialize');
