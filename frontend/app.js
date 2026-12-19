@@ -25,6 +25,8 @@ const LEVEL_LABELS = {
 };
 
 const SOURCES = {
+  model: 'Yapay zekâ',
+  teacher: 'Öğretmen düzenledi',
   text: 'Öğretmen metni',
   image: 'Tahta fotoğrafı',
   sample: 'Hazır örnek'
@@ -37,7 +39,7 @@ const ERROR_MESSAGES = {
   invalid_levels: 'Düzey içerikleri geçersiz. Üç düzeyin anlatımını kontrol edin.',
   incomplete_levels: 'Dersi yayımlamak için üç düzeyin tamamını doldurun.',
   already_published: 'Bu ders zaten yayımlanmış. Değişikliklerinizi yeni bir ders olarak yayımlayabilirsiniz.',
-  image_too_large: 'Görsel 10 MB sınırını aşıyor. Daha küçük bir görsel seçin.',
+  image_too_large: 'Görsel 5 MB sınırını aşıyor. Daha küçük bir görsel seçin.',
   unsupported_image_format: 'Bu görsel biçimi desteklenmiyor. PNG, JPEG veya WebP biçiminde bir görsel seçin.',
   unsupported_media_type: 'Bu görsel biçimi desteklenmiyor. PNG, JPEG veya WebP biçiminde bir görsel seçin.',
   method_not_allowed: 'Bu işlem bu yöntemle desteklenmiyor.',
@@ -101,7 +103,14 @@ const BUSY_MESSAGES = {
 
 const NEW_LESSON = 'new';
 const DEFAULT_SUBJECT = 'Matematik';
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp'
+]);
 
 const main = $('ana-icerik');
 const subjectSelect = $('subject-select');
@@ -111,6 +120,7 @@ const imageInput = $('board-image-input');
 const uploadZone = $('upload-zone');
 const uploadPreview = $('upload-preview');
 const extractButton = $('extract-btn');
+const rotateImageButton = $('rotate-image-btn');
 const clearImageButton = $('clear-image-btn');
 const sampleButton = $('load-demo-btn');
 const generateButton = $('generate-btn');
@@ -138,7 +148,12 @@ let source = 'text';
 let needsReview = false;
 let levelsTouched = false;
 let busy = false;
+let imageProcessing = false;
+let sourceImageFile = null;
 let selectedImage = null;
+let imageRotation = 0;
+let pendingRotation = 0;
+let imageTaskId = 0;
 let previewUrl = '';
 let toastTimer = null;
 let speechState = {
@@ -398,9 +413,10 @@ function updateControls() {
   subjectSelect.disabled = busy;
   lessonSelect.disabled = busy;
   boardText.disabled = busy;
-  imageInput.disabled = busy;
-  extractButton.disabled = busy || !selectedImage;
-  clearImageButton.disabled = busy || !selectedImage;
+  imageInput.disabled = busy || imageProcessing;
+  extractButton.disabled = busy || imageProcessing || !selectedImage;
+  rotateImageButton.disabled = busy || imageProcessing || !sourceImageFile || !selectedImage;
+  clearImageButton.disabled = busy || (!sourceImageFile && !selectedImage && !imageProcessing);
   sampleButton.disabled = busy;
   generateButton.disabled = busy || !hasText;
   publishButton.disabled = busy || !hasText || !hasAllLevels() || published;
@@ -576,9 +592,123 @@ function revokePreview() {
   }
 }
 
+function jpegFileName(name) {
+  const base = String(name ?? 'tahta-gorseli')
+    .replace(/\.[^.]+$/, '')
+    .trim();
+
+  return `${base || 'tahta-gorseli'}.jpg`;
+}
+
+function loadImageElement(file) {
+  const url = URL.createObjectURL(file);
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new ApiError('invalid_image'));
+    };
+
+    img.src = url;
+  });
+}
+
+function canvasToJpegBlob(canvas, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      blob => {
+        if (!blob) {
+          reject(new ApiError('invalid_image'));
+          return;
+        }
+
+        resolve(blob);
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
+
+async function prepareBoardImage(file, rotationDegrees = 0) {
+  const img = await loadImageElement(file);
+  const angle = ((rotationDegrees % 360) + 360) % 360;
+  const swapAxes = angle === 90 || angle === 270;
+  const naturalWidth = img.naturalWidth || img.width;
+  const naturalHeight = img.naturalHeight || img.height;
+
+  if (!naturalWidth || !naturalHeight) {
+    throw new ApiError('invalid_image');
+  }
+
+  const attempts = [
+    { maxSide: 2048, quality: 0.85 },
+    { maxSide: 2048, quality: 0.72 },
+    { maxSide: 1600, quality: 0.72 },
+    { maxSide: 1600, quality: 0.58 },
+    { maxSide: 1280, quality: 0.58 }
+  ];
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+
+  if (!ctx) {
+    throw new ApiError('invalid_image');
+  }
+
+  const baseWidth = swapAxes ? naturalHeight : naturalWidth;
+  const baseHeight = swapAxes ? naturalWidth : naturalHeight;
+
+  for (const { maxSide, quality } of attempts) {
+    const scale = Math.min(1, maxSide / Math.max(baseWidth, baseHeight));
+    const targetWidth = Math.max(1, Math.round(baseWidth * scale));
+    const targetHeight = Math.max(1, Math.round(baseHeight * scale));
+    const drawWidth = Math.max(1, Math.round(naturalWidth * scale));
+    const drawHeight = Math.max(1, Math.round(naturalHeight * scale));
+
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+
+    ctx.save();
+    ctx.translate(targetWidth / 2, targetHeight / 2);
+    ctx.rotate((angle * Math.PI) / 180);
+    ctx.drawImage(img, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+    ctx.restore();
+
+    const blob = await canvasToJpegBlob(canvas, quality);
+
+    if (blob.type !== 'image/jpeg') {
+      throw new ApiError('unsupported_image_format');
+    }
+
+    if (blob.size <= MAX_IMAGE_BYTES) {
+      return new File([blob], jpegFileName(file.name), {
+        type: 'image/jpeg'
+      });
+    }
+  }
+
+  throw new ApiError('image_too_large');
+}
+
 function clearImage() {
+  imageTaskId += 1;
+  imageProcessing = false;
   revokePreview();
+  sourceImageFile = null;
   selectedImage = null;
+  imageRotation = 0;
+  pendingRotation = 0;
   imageInput.value = '';
   uploadPreview.removeAttribute('src');
   show(uploadPreview, false);
@@ -586,41 +716,100 @@ function clearImage() {
   updateControls();
 }
 
-function selectImage(file) {
+function showPreviewFile(file, altLabel) {
+  revokePreview();
+  selectedImage = file;
+  previewUrl = URL.createObjectURL(file);
+  uploadPreview.src = previewUrl;
+  uploadPreview.alt = altLabel;
+  show(uploadPreview, true);
+}
+
+async function selectImage(file) {
   if (busy || !file) return;
 
   clearMessages();
+  const taskId = ++imageTaskId;
 
   try {
     if (!file.size) {
       throw new ApiError('empty_image');
     }
 
-    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(String(file.type ?? '').toLowerCase())) {
+    if (!ALLOWED_IMAGE_TYPES.has(String(file.type ?? '').toLowerCase())) {
       throw new ApiError('unsupported_image_format');
     }
 
-    if (file.size > MAX_IMAGE_BYTES) {
+    if (file.size > MAX_RAW_IMAGE_BYTES) {
       throw new ApiError('image_too_large');
     }
 
-    revokePreview();
-    selectedImage = file;
-    previewUrl = URL.createObjectURL(file);
-    uploadPreview.src = previewUrl;
-    uploadPreview.alt = `Tahta fotoğrafı ön izlemesi: ${file.name}`;
-    show(uploadPreview, true);
+    imageProcessing = true;
+    updateControls();
+    setMessage('status-alert', 'Fotoğraf hazırlanıyor…');
+    const prepared = await prepareBoardImage(file, 0);
+
+    if (taskId !== imageTaskId) return;
+
+    sourceImageFile = file;
+    imageRotation = 0;
+    pendingRotation = 0;
+    showPreviewFile(prepared, `Tahta fotoğrafı ön izlemesi: ${file.name}`);
+
+    const sizeMb = (prepared.size / (1024 * 1024)).toFixed(2);
+    setMessage(
+      'status-alert',
+      `Fotoğraf hazır (${sizeMb} MB JPEG, konum bilgisi temizlendi). Metni aktarmak için Fotoğraftan Metin Çıkar düğmesine basın.`
+    );
+  } catch (error) {
+    if (taskId !== imageTaskId) return;
+    clearImage();
+    showError(error);
+  } finally {
+    if (taskId === imageTaskId) {
+      imageProcessing = false;
+      updateControls();
+    }
+  }
+}
+
+async function rotateImage() {
+  if (busy || imageProcessing || !sourceImageFile) return;
+
+  clearMessages();
+  const taskId = ++imageTaskId;
+  pendingRotation = (pendingRotation + 90) % 360;
+  const targetRotation = pendingRotation;
+  imageProcessing = true;
+  updateControls();
+
+  try {
+    const prepared = await prepareBoardImage(sourceImageFile, targetRotation);
+
+    if (taskId !== imageTaskId) return;
+
+    imageRotation = targetRotation;
+    showPreviewFile(
+      prepared,
+      `Tahta fotoğrafı ön izlemesi (${imageRotation}° döndürülmüş): ${sourceImageFile.name}`
+    );
 
     setMessage(
       'status-alert',
-      'Fotoğraf seçildi. Metni aktarmak için Tahtayı Oku düğmesine basın.'
+      imageRotation === 0
+        ? 'Fotoğraf ilk yönüne döndürüldü.'
+        : `Fotoğraf ${imageRotation}° döndürüldü.`
     );
   } catch (error) {
-    clearImage();
+    if (taskId !== imageTaskId) return;
+    pendingRotation = imageRotation;
     showError(error);
+  } finally {
+    if (taskId === imageTaskId) {
+      imageProcessing = false;
+      updateControls();
+    }
   }
-
-  updateControls();
 }
 
 function fillLesson(data, { keepImage = false } = {}) {
@@ -908,7 +1097,7 @@ imageInput.addEventListener('change', () => {
   const file = imageInput.files?.[0];
 
   if (file) {
-    selectImage(file);
+    void selectImage(file);
   }
 });
 
@@ -948,8 +1137,12 @@ uploadZone.addEventListener('drop', event => {
 
   if (file) {
     imageInput.value = '';
-    selectImage(file);
+    void selectImage(file);
   }
+});
+
+rotateImageButton.addEventListener('click', () => {
+  void rotateImage();
 });
 
 clearImageButton.addEventListener('click', () => {
@@ -999,6 +1192,9 @@ for (const level of LEVELS) {
     stopSpeech();
     clearMessages();
     levelsTouched = true;
+    if (source === 'model') {
+      source = 'teacher';
+    }
     refresh();
   });
 

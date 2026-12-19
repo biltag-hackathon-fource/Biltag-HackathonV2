@@ -1,7 +1,7 @@
 export const API_MODE = 'api';
 
 const STUDENT_PROFILE_KEY = 'tek_tahta_student_v1';
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -225,7 +225,7 @@ export async function extractBoardTextFromImage(file) {
   if (file.size > MAX_IMAGE_BYTES) {
     throw new ApiError(
       'image_too_large',
-      'Görsel boyutu 10 MB sınırını aşıyor.'
+      'Görsel boyutu 5 MB sınırını aşıyor.'
     );
   }
 
