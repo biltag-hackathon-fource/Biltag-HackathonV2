@@ -58,6 +58,7 @@ test('hatalı anlatımlar reddedilir', () => {
   for (const text of [
     '',
     '1/2 + 1/4 = 2/6',
+    '1/2 + 1/4 = 2/4 + 1/4 = 3/8',
     '1/2 = 3/4 ve 1/2 + 1/4 = 3/4',
     '1/3 + 5/12 = 3/4',
     '1/2 ile 1/4 toplanır.',
@@ -66,4 +67,95 @@ test('hatalı anlatımlar reddedilir', () => {
   assert.equal(areLevelsValid(withLevel('advanced', sample.levels.basic), operation), false)
   assert.equal(areLevelsValid({ basic: sample.levels.basic }, operation), false)
   assert.equal(areLevelsValid(null, operation), false)
+})
+
+const hasConsistentMath = statement =>
+  areLevelsValid(withLevel('advanced', `${statement}. 1/2 + 1/4 = 3/4.`), operation)
+
+test('tahtadaki sonuç doğruysa veya yazılmamışsa üretim yapılır', async () => {
+  for (const text of [
+    '1/2 + 1/4 = 3/4',
+    '1/2 + 1/4 = 2/4 + 1/4 = 3/4',
+    '1/2 + 1/4',
+    '1/2 + 1/4 = ?',
+    '1/2 + 1/4\n= 2/4 + 1/4\n= 3/4',
+    '1/2 + 1/4 =\n1/2 = 2/4',
+    '1) 1/2 + 1/4 = 3/4',
+    '(1/2 + 1/4 = 3/4)',
+    '? + 1/4 = 3/4\n1/2 + 1/4 = 3/4'
+  ]) assert.equal((await generateLevels(text)).source, 'sample', text)
+})
+
+test('tahtadaki yanlış sonuç wrong_result verir', async () => {
+  for (const text of [
+    '1/2 + 1/4 = 2/6',
+    '1/2 + 1/4 = 2/4 + 1/4 = 3/8',
+    '1/2 + 1/4\n= 2/4 + 1/4\n= 3/8',
+    '1/2 = 2/6\n1/2 + 1/4 = 3/4',
+    '1/2 + 1/4 = 1/0',
+    '1/2 + 1/4 = 2/4 + 1/6'
+  ]) await assert.rejects(generateLevels(text), { code: 'wrong_result' }, text)
+})
+
+test('parseOperation sonucu denetlemez, çelişen toplamları ayırır', () => {
+  assert.deepEqual(parseOperation('1/2 + 1/4 = 2/6').terms, [[1, 2], [1, 4]])
+  assert.throws(() => parseOperation('2/4 + 1/4 = 3/4 ve 1/3 + 1/3 = 2/3'), { code: 'conflicting_sums' })
+  assert.throws(() => parseOperation('0,5 + 0,25 = 0,75'), { code: 'no_fraction_sum' })
+  assert.throws(() => parseOperation('2/4 + 0,5'), { code: 'no_fraction_sum' })
+})
+
+test('ayrı satırlardaki farklı işlemler conflicting_sums olarak kalır', async () => {
+  await assert.rejects(generateLevels('2/4 + 1/4 = 3/4 ve 1/3 + 1/3 = 2/3'), { code: 'conflicting_sums' })
+  await assert.rejects(generateLevels('3 + 4 = 8'), { code: 'no_fraction_sum' })
+})
+
+test('tam sayılı, çok terimli ve sadeleşmemiş toplamlar doğru hesaplanır', async () => {
+  for (const text of ['1 1/2 + 1/4 = 1 3/4', '1/2 + 1/4 + 1/8 = 7/8', '10/20 + 5/20 = 15/20'])
+    assert.equal((await generateLevels(text)).source, 'sample', text)
+})
+
+test('dört işlem, parantez ve öncelik içeren doğru eşitlikler kabul edilir', () => {
+  for (const statement of [
+    '1/2 = (1 × 2)/(2 × 2) = 2/4',
+    '1 - 3/4 = 1/4',
+    '1 − 3/4 = 1/4',
+    '1/3 = (1 × 2)/(3 × 2) = 2/6',
+    '3/4 ÷ 3 = 1/4',
+    '2 × 3/4 = 3/2',
+    '1 + 2 × 3 = 7',
+    '(1 + 2) × 3 = 9',
+    '1 - 1/2 - 1/4 = 1/4',
+    '8 ÷ 4 ÷ 2 = 1',
+    '1 - (1/2 + 1/4) = 1/4',
+    '1/4 - 1/2 = -1/4',
+    '2 x 2 = 4 ve 2 * 3 = 6',
+    '**3/4 = 6/8**',
+    '* 3/4 = 6/8',
+    'Sonuç = 3/4'
+  ]) assert.equal(hasConsistentMath(statement), true, statement)
+})
+
+test('yanlış eşitlikler reddedilir', () => {
+  for (const statement of [
+    '1/2 = (1 × 2)/(2 × 2) = 3/4',
+    'Geriye 1 - 3/4 = 2/4 kalır',
+    '3/4 ÷ 3 = 1/2',
+    '2 × 3/4 = 6/8',
+    '1 + 2 × 3 = 9',
+    '1 - 1/2 - 1/4 = 3/4',
+    '1/2 - 1/4 = -1/4',
+    '1 ÷ 0 = 0',
+    '1 - (1/2 + 1/4) = 3/4'
+  ]) assert.equal(hasConsistentMath(statement), false, statement)
+})
+
+test('ondalık sayılar kesir olarak karşılaştırılır', () => {
+  for (const text of ['1/2 + 1/4 = 0,75 = 3/4', '1/2 + 1/4 = 0.75 = 3/4'])
+    assert.equal(areLevelsValid(withLevel('advanced', text), operation), true, text)
+  assert.equal(hasConsistentMath('3/4 = 0,7'), false)
+})
+
+test('bozuk parantezli veya işaretli okuma çökmez', async () => {
+  for (const text of ['(1/2 1/4) = 3/4\n1/2 + 1/4', '1/2 + 1/4 = (', ')( 1/2 + 1/4 = () 3/4', '3/4 + + = 1/2\n1/2 + 1/4'])
+    assert.equal((await generateLevels(text)).source, 'sample', text)
 })
