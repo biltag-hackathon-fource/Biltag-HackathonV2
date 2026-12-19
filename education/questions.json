@@ -1,0 +1,5 @@
+[
+  { "id": "q1", "text": "1/3 ve 1/6 için en küçük ortak payda kaçtır?", "choices": ["3", "6", "9"] },
+  { "id": "q2", "text": "2/5 kesrinin paydası 10 olan eşdeğeri hangisidir?", "choices": ["2/10", "3/10", "4/10"] },
+  { "id": "q3", "text": "2/7 + 3/7 kaçtır?", "choices": ["5/7", "5/14", "6/7"] }
+]
