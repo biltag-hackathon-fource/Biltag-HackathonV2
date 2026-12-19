@@ -775,3 +775,114 @@ describe('Ders oluşturmada matematik denetimi ve kaynak etiketi', () => {
     assert.equal(submitted.json.score, 3)
   })
 })
+
+describe('PATCH /api/lessons/:id matematik denetimi ve kaynak etiketi', () => {
+  let ctx
+
+  beforeEach(async () => {
+    ctx = await startTestServer()
+  })
+
+  afterEach(async () => {
+    if (ctx) {
+      await ctx.cleanup()
+      ctx = null
+    }
+  })
+
+  it('hatalı sonuçlu veya konu dışı metinle PATCH yapılırsa 422 döner ve ders değişmez', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const created = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST',
+      cookie,
+      body: { text: sample.text }
+    })
+    assert.equal(created.status, 201)
+    const lessonId = created.json.id
+
+    const wrongResult = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      cookie,
+      body: { text: '1/2 + 1/4 = 2/3' }
+    })
+    assert.equal(wrongResult.status, 422)
+    assert.equal(wrongResult.json.code, 'wrong_result')
+
+    const offTopic = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      cookie,
+      body: { text: 'Bugün hava çok güzel' }
+    })
+    assert.equal(offTopic.status, 422)
+    assert.equal(offTopic.json.code, 'no_fraction_sum')
+
+    const current = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, { cookie })
+    assert.equal(current.status, 200)
+    assert.equal(current.json.text, sample.text)
+    assert.deepEqual(current.json.levels, created.json.levels)
+    assert.equal(current.json.source, created.json.source)
+  })
+
+  it('matematiksel olarak yanlış veya uyumsuz anlatımla PATCH yapılırsa 422 invalid_levels döner ve ders değişmez', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const created = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST',
+      cookie,
+      body: { text: sample.text }
+    })
+    assert.equal(created.status, 201)
+    const lessonId = created.json.id
+
+    const badLevels = [
+      { basic: 'Bir bütünü dört parçaya böl. 1/2 + 1/4 = 2/6.' },
+      { standard: 'Konuyla ilgisiz bir anlatım.' },
+      { advanced: sample.levels.basic }
+    ]
+
+    for (const levels of badLevels) {
+      const res = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        cookie,
+        body: { levels }
+      })
+      assert.equal(res.status, 422)
+      assert.equal(res.json.code, 'invalid_levels')
+    }
+
+    const current = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, { cookie })
+    assert.equal(current.status, 200)
+    assert.equal(current.json.text, sample.text)
+    assert.deepEqual(current.json.levels, created.json.levels)
+    assert.equal(current.json.source, created.json.source)
+  })
+
+  it('yalnızca metin güncellenirse eski source korunur, anlatım güncellenirse source "teacher" olur', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const created = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST',
+      cookie,
+      body: { text: sample.text }
+    })
+    assert.equal(created.status, 201)
+    assert.equal(created.json.source, 'sample')
+    const lessonId = created.json.id
+
+    const textOnly = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      cookie,
+      body: { text: 'Yeni başlık: 1/2 + 1/4 = 3/4' }
+    })
+    assert.equal(textOnly.status, 200)
+    assert.equal(textOnly.json.text, 'Yeni başlık: 1/2 + 1/4 = 3/4')
+    assert.equal(textOnly.json.source, 'sample')
+
+    const levelsUpdate = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      cookie,
+      body: { levels: { basic: 'Öğretmen temel anlatımı: 1/2 + 1/4 = 3/4.' } }
+    })
+    assert.equal(levelsUpdate.status, 200)
+    assert.equal(levelsUpdate.json.levels.basic, 'Öğretmen temel anlatımı: 1/2 + 1/4 = 3/4.')
+    assert.equal(levelsUpdate.json.source, 'teacher')
+  })
+})
