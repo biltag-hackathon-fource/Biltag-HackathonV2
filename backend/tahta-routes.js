@@ -52,7 +52,7 @@ const ERRORS = {
   no_fraction_sum: [422, 'Metinde kesir toplamı bulunamadı.'],
   conflicting_sums: [422, 'Metindeki toplamlar birbiriyle çelişiyor.'],
   wrong_result: [422, 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin.'],
-  invalid_levels: [422, 'Anlatımlar matematik denetiminden geçmedi.']
+  invalid_levels: [422, 'Anlatımlar tahtadaki işlemle uyuşmuyor veya matematiksel hata içeriyor.']
 }
 
 class ApiError extends Error {
@@ -171,17 +171,19 @@ async function readJson(req, { limit = JSON_LIMIT, optional = false } = {}) {
 
 // Tahta metnini generateLevels ile aynı sırayla denetler: no_fraction_sum,
 // conflicting_sums ve wrong_result aynı koşullarda döner.
-function checkBoardText(text) {
-  let operation
+function defaultCheckBoardText(text) {
+  let op
   try {
-    operation = parseOperation(text)
+    op = parseOperation(text)
   } catch (error) {
-    if (error.code === 'conflicting_sums') assertBoardResults(text)
+    if (error?.code === 'conflicting_sums') assertBoardResults(text)
     throw error
   }
   assertBoardResults(text)
-  return operation
+  return op
 }
+
+const LEVELS = ['basic', 'standard', 'advanced']
 
 function mediaType(req) {
   const header = req.headers['content-type']
@@ -195,6 +197,7 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
   const secret = sessionSecret || process.env.TAHTA_SESSION_SECRET || randomBytes(32)
   const readBoard = ai?.readBoard ?? defaultAi.readBoard
   const generateLevels = ai?.generateLevels ?? defaultAi.generateLevels
+  const checkBoardText = ai?.checkBoardText ?? defaultCheckBoardText
 
   const teacher = req => verifySession(req, secret) ?? fail('unauthorized')
   const decode = (value, code) => {
@@ -270,8 +273,10 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
         source = generated.source ?? null
       } else {
         // İstemcinin gönderdiği anlatımlar da tahta metni ve matematik denetiminden geçer.
-        const operation = checkBoardText(body.text)
-        if (!areLevelsValid(levels, operation)) fail('invalid_levels')
+        if (!isPlainObject(levels) ||
+          !LEVELS.every(l => typeof levels[l] === 'string' && levels[l].trim().length > 0)) fail('invalid_lesson')
+        const op = checkBoardText(body.text)
+        if (!areLevelsValid(levels, op)) fail('invalid_levels')
         source = 'teacher'
       }
       const created = createLesson(db, { ownerSession, text: body.text, levels, source })
@@ -288,7 +293,29 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       const ownerSession = teacher(req)
       const body = await readJson(req)
       const lessonId = decode(p.id, 'invalid_lesson')
-      const u = updateLesson(db, { lessonId, ownerSession, text: body.text, levels: body.levels })
+      const current = getLesson(db, { lessonId, ownerSession })
+      if (current.status !== 'draft') fail('already_published')
+      if (body.text === undefined && body.levels === undefined) fail('invalid_lesson')
+      if (body.text !== undefined && (typeof body.text !== 'string' || body.text.trim().length === 0)) {
+        fail('invalid_lesson')
+      }
+      const mergedLevels = { ...current.levels }
+      if (body.levels !== undefined) {
+        if (!isPlainObject(body.levels)) fail('invalid_lesson')
+        const given = LEVELS.filter(l => body.levels[l] !== undefined)
+        if (given.length === 0 || given.some(l => typeof body.levels[l] !== 'string')) fail('invalid_lesson')
+        for (const l of given) mergedLevels[l] = body.levels[l]
+      }
+      const mergedText = body.text !== undefined ? body.text : current.text
+      const op = checkBoardText(mergedText)
+      if (!areLevelsValid(mergedLevels, op)) fail('invalid_levels')
+      const u = updateLesson(db, {
+        lessonId,
+        ownerSession,
+        text: body.text,
+        levels: body.levels,
+        source: body.levels !== undefined ? 'teacher' : undefined
+      })
       ok(res, { id: u.id, text: u.text, levels: u.levels, source: u.source, status: u.status })
     }
   })
