@@ -2,10 +2,15 @@
   "name": "biltag-hackathon-v2",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env backend/server.js",
     "start": "node --env-file-if-exists=.env backend/server.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
   }
 }
