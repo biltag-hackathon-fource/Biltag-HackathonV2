@@ -230,6 +230,21 @@ test('şüpheli okuma metni korur ve kontrol ister', async () => {
   }
 })
 
+test('yarım yazılan kesir eksik olarak işaretlenir', async () => {
+  for (const [line, text] of [
+    ['6/ + 1/ = 7/', '6/[?] + 1/[?] = 7/[?]'],
+    ['8/___ + 3/__ = 11/', '8/[?] + 3/[?] = 11/[?]'],
+    ['6/10 + 1/? = 7/10', '6/10 + 1/[?] = 7/10'],
+    ['?/5 + /10 = ?', '[?]/5 + [?]/10 = ?'],
+    ['6/10 + 1/10 = •/10', '6/10 + 1/10 = [?]/10']
+  ]) {
+    useModel(reply({ lines: ['1/2 + 1/4 = ?', line] }))
+    assert.deepEqual(await readBoard(image), { text: `1/2 + 1/4 = ?\n${text}`, needsReview: true }, line)
+  }
+  useModel(reply({ lines: ['1 / 2 + 1/4 = ?'] }))
+  assert.deepEqual(await readBoard(image), { text: '1 / 2 + 1/4 = ?', needsReview: false })
+})
+
 test('anahtar yoksa dışarıya istek gitmez', async () => {
   const fetchMock = useModel(reply(modelLevels))
   delete process.env.GEMINI_API_KEY

@@ -16,7 +16,8 @@ const UNREADABLE = '[?]'
 const READ_PROMPT = `Fotoğrafta bir öğretmenin el yazısıyla yazdığı matematik tahtası var.
 Yazanları satır satır, aynen aktar. Kesirleri a/b biçiminde yaz: üstte 1, altta 2 varsa 1/2 yaz.
 İşlemleri çözme, hataları düzeltme, yorum ekleme, tahtada olmayan bir şey yazma.
-Okuyamadığın yere ${UNREADABLE} yaz.`
+Fotoğrafın kenarında kesilmiş, üstü kapanmış veya okunamayan her sayının yerine ${UNREADABLE} yaz. Kesir çizgisinin altı görünmüyorsa 3/${UNREADABLE} yaz.
+Görmediğin sayıyı diğer satırlardan veya işlemin sonucundan tahmin etme.`
 const READ_SCHEMA = {
   type: 'object',
   properties: { lines: { type: 'array', items: { type: 'string' } } },
@@ -248,6 +249,12 @@ function normalizeMath(text) {
     )
 }
 
+function markMissingParts(text) {
+  return text
+    .replace(/\/(?:[ \t]*[?_•●…]+)?(?=[ \t]*(?:[+\-=]|$))/gm, `/${UNREADABLE}`)
+    .replace(/(^|[+\-=])([ \t]*)[?_•●…]*[ \t]*\/(?=[ \t]*\d)/gm, `$1$2${UNREADABLE}/`)
+}
+
 function greatestCommonDivisor(a, b) {
   return b === 0 ? a : greatestCommonDivisor(b, a % b)
 }
@@ -353,7 +360,7 @@ export async function readBoard({ bytes, mimeType }) {
       { type: 'image_url', image_url: { url } }
     ]
     const { lines } = await askModel(READ_MODELS, [{ role: 'user', content }], READ_SCHEMA)
-    const text = normalizeMath(lines.join('\n')).trim()
+    const text = markMissingParts(normalizeMath(lines.join('\n'))).trim()
     return { text, needsReview: needsReview(text) }
   } catch (error) {
     console.warn(`Tahta okunamadı: ${error.message}`)
