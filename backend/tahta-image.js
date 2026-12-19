@@ -1,4 +1,9 @@
+import sharp from 'sharp'
+
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+export const MIN_IMAGE_DIMENSION = 64
+export const MAX_IMAGE_DIMENSION = 8000
+export const TARGET_MAX_EDGE = 1600
 
 export const SUPPORTED_MIME_TYPES = Object.freeze([
   'image/png',
@@ -129,4 +134,64 @@ export function decodeBase64Image(input, { declaredMimeType = null, maxBytes = M
     declaredMimeType: normalizedDeclared ?? dataUrlMime,
     maxBytes
   })
+}
+
+function mapSharpError(err) {
+  if (err instanceof TahtaImageError) return err
+  if (/pixel limit/i.test(err?.message ?? '')) {
+    return new TahtaImageError('image_too_large')
+  }
+  return new TahtaImageError('invalid_image')
+}
+
+export async function prepareBoardImage(
+  bytes,
+  { declaredMimeType = null, maxBytes = MAX_IMAGE_BYTES, maxEdge = TARGET_MAX_EDGE } = {}
+) {
+  const validated = validateImage(bytes, { declaredMimeType, maxBytes })
+  const sharpOptions = {
+    limitInputPixels: MAX_IMAGE_DIMENSION * MAX_IMAGE_DIMENSION,
+    failOn: 'error'
+  }
+
+  let metadata
+  try {
+    metadata = await sharp(validated.bytes, sharpOptions).metadata()
+  } catch (err) {
+    throw mapSharpError(err)
+  }
+
+  const { width, height } = metadata
+  if (!Number.isInteger(width) || !Number.isInteger(height)) {
+    throw new TahtaImageError('invalid_image')
+  }
+  if (width < MIN_IMAGE_DIMENSION || height < MIN_IMAGE_DIMENSION) {
+    throw new TahtaImageError('image_too_small')
+  }
+  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+    throw new TahtaImageError('image_too_large')
+  }
+
+  try {
+    const { data, info } = await sharp(validated.bytes, sharpOptions)
+      .rotate()
+      .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
+      .toColorspace('srgb')
+      .normalise({ lower: 1, upper: 99 })
+      .sharpen({ sigma: 1.0 })
+      .jpeg({ quality: 90, chromaSubsampling: '4:4:4', mozjpeg: true })
+      .toBuffer({ resolveWithObject: true })
+
+    return {
+      bytes: data,
+      mimeType: 'image/jpeg',
+      byteLength: data.byteLength,
+      width: info.width,
+      height: info.height,
+      originalMimeType: validated.mimeType,
+      preprocessed: true
+    }
+  } catch (err) {
+    throw mapSharpError(err)
+  }
 }

@@ -1,13 +1,18 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 
 import {
   MAX_IMAGE_BYTES,
+  MIN_IMAGE_DIMENSION,
+  MAX_IMAGE_DIMENSION,
+  TARGET_MAX_EDGE,
   SUPPORTED_MIME_TYPES,
   TahtaImageError,
   detectMimeType,
   validateImage,
-  decodeBase64Image
+  decodeBase64Image,
+  prepareBoardImage
 } from '../backend/tahta-image.js'
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
@@ -242,5 +247,108 @@ describe('decodeBase64Image', () => {
     )
     assertImageError(() => decodeBase64Image(PDF_BYTES.toString('base64')), 'unsupported_image_format')
     assertImageError(() => decodeBase64Image(GIF_BYTES.toString('base64')), 'unsupported_image_format')
+  })
+})
+
+async function assertRejectsImageError(promise, expectedCode) {
+  await assert.rejects(promise, err => {
+    assert.ok(err instanceof TahtaImageError)
+    assert.ok(err instanceof Error)
+    assert.equal(err.name, 'TahtaImageError')
+    assert.equal(err.code, expectedCode)
+    return true
+  })
+}
+
+function createSampleRgbSharp(width, height) {
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 3,
+      background: { r: 245, g: 242, b: 235 }
+    }
+  })
+}
+
+describe('prepareBoardImage', () => {
+  it('exports dimension and target edge constants', () => {
+    assert.equal(MIN_IMAGE_DIMENSION, 64)
+    assert.equal(MAX_IMAGE_DIMENSION, 8000)
+    assert.equal(TARGET_MAX_EDGE, 1600)
+  })
+
+  it('preprocesses valid RGB PNG, JPEG and WebP into 3-channel sRGB JPEG', async () => {
+    const pngBuf = await createSampleRgbSharp(200, 120).png().toBuffer()
+    const jpegBuf = await createSampleRgbSharp(200, 120).jpeg().toBuffer()
+    const webpBuf = await createSampleRgbSharp(200, 120).webp().toBuffer()
+
+    for (const [input, expectedOriginalMime] of [
+      [pngBuf, 'image/png'],
+      [jpegBuf, 'image/jpeg'],
+      [webpBuf, 'image/webp']
+    ]) {
+      const result = await prepareBoardImage(input, { declaredMimeType: expectedOriginalMime })
+      assert.ok(Buffer.isBuffer(result.bytes))
+      assert.equal(result.mimeType, 'image/jpeg')
+      assert.equal(result.byteLength, result.bytes.byteLength)
+      assert.equal(result.width, 200)
+      assert.equal(result.height, 120)
+      assert.equal(result.originalMimeType, expectedOriginalMime)
+      assert.equal(result.preprocessed, true)
+      assert.equal(detectMimeType(result.bytes), 'image/jpeg')
+
+      const outMeta = await sharp(result.bytes).metadata()
+      assert.equal(outMeta.channels, 3)
+      assert.equal(outMeta.space, 'srgb')
+    }
+  })
+
+  it('auto-rotates EXIF orientation 6 (300x150 -> 150x300) and strips EXIF metadata', async () => {
+    const orientedJpeg = await createSampleRgbSharp(300, 150)
+      .withMetadata({
+        orientation: 6,
+        exif: {
+          IFD0: { Make: 'TestCam', Model: 'BoardPhone' }
+        }
+      })
+      .jpeg()
+      .toBuffer()
+
+    const beforeMeta = await sharp(orientedJpeg).metadata()
+    assert.equal(beforeMeta.orientation, 6)
+    assert.ok(beforeMeta.exif)
+
+    const result = await prepareBoardImage(orientedJpeg)
+    assert.equal(result.width, 150)
+    assert.equal(result.height, 300)
+    assert.equal(result.mimeType, 'image/jpeg')
+    assert.equal(result.preprocessed, true)
+
+    const afterMeta = await sharp(result.bytes).metadata()
+    assert.equal(afterMeta.width, 150)
+    assert.equal(afterMeta.height, 300)
+    assert.equal(afterMeta.exif, undefined)
+    assert.equal(afterMeta.orientation, undefined)
+  })
+
+  it('downscales large images (2400x1600 -> 1600x1067) preserving aspect ratio', async () => {
+    const largePng = await createSampleRgbSharp(2400, 1600).png().toBuffer()
+    const result = await prepareBoardImage(largePng)
+    assert.equal(result.width, 1600)
+    assert.equal(result.height, 1067)
+    assert.equal(result.mimeType, 'image/jpeg')
+    assert.equal(result.originalMimeType, 'image/png')
+    assert.equal(result.preprocessed, true)
+  })
+
+  it('rejects images smaller than MIN_IMAGE_DIMENSION with image_too_small', async () => {
+    const tinyPng = await createSampleRgbSharp(32, 32).png().toBuffer()
+    await assertRejectsImageError(prepareBoardImage(tinyPng), 'image_too_small')
+  })
+
+  it('rejects valid PNG magic header with corrupted body as invalid_image', async () => {
+    const corruptPng = Buffer.concat([PNG_BYTES, Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x00, 0x01])])
+    await assertRejectsImageError(prepareBoardImage(corruptPng), 'invalid_image')
   })
 })
