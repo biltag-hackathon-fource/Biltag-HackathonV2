@@ -537,3 +537,98 @@ describe('HTTP API ve Statik Sunucu', () => {
     })
   })
 })
+
+describe('Ders oluşturmada matematik denetimi ve kaynak etiketi', () => {
+  let ctx
+
+  beforeEach(async () => {
+    ctx = await startTestServer()
+  })
+
+  afterEach(async () => {
+    if (ctx) {
+      await ctx.cleanup()
+      ctx = null
+    }
+  })
+
+  const lessonCount = () => ctx.db.prepare('SELECT COUNT(*) AS n FROM lessons').get().n
+
+  it('tahtadaki sonuç yanlışsa 422 wrong_result döner ve ders kaydedilmez', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    for (const text of ['1/2 + 1/4 = 2/6', '1/2 + 1/4 = 2/4 + 1/4 = 3/8']) {
+      const res = await request(ctx.baseUrl, '/api/lessons', { method: 'POST', cookie, body: { text } })
+      assert.equal(res.status, 422, text)
+      assert.equal(res.json.code, 'wrong_result')
+      assert.match(res.json.error, /sonuç/)
+    }
+    assert.equal(lessonCount(), 0)
+  })
+
+  it('istemciden gelen doğru anlatımlar kabul edilir, kaynak sunucuda "teacher" olur', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const res = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST',
+      cookie,
+      body: { text: sample.text, levels: sample.levels, source: 'sample' }
+    })
+    assert.equal(res.status, 201)
+    assert.equal(res.json.source, 'teacher')
+    assert.deepEqual(res.json.levels, sample.levels)
+    assert.equal(ctx.db.prepare('SELECT source FROM lessons WHERE id = ?').get(res.json.id).source, 'teacher')
+  })
+
+  it('istemciden gelen anlatımda matematik hatası varsa 422 invalid_levels döner ve ders kaydedilmez', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const wrong = [
+      { ...sample.levels, basic: 'Bir bütünü dört parçaya böl. 1/2 + 1/4 = 2/6.' },
+      { ...sample.levels, advanced: '1/2 + 1/4 = 3/4 doludur. Geriye 1 - 3/4 = 2/4 kalır.' },
+      { ...sample.levels, standard: 'Konuyla ilgisiz bir metin.' },
+      { ...sample.levels, advanced: sample.levels.basic }
+    ]
+    for (const levels of wrong) {
+      const res = await request(ctx.baseUrl, '/api/lessons', { method: 'POST', cookie, body: { text: sample.text, levels } })
+      assert.equal(res.status, 422, JSON.stringify(levels))
+      assert.equal(res.json.code, 'invalid_levels')
+    }
+    assert.equal(lessonCount(), 0)
+  })
+
+  it('istemci anlatım gönderse de tahta metni denetlenir', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const offTopic = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST', cookie, body: { text: 'Bugün hava güzel', levels: sample.levels }
+    })
+    assert.equal(offTopic.status, 422)
+    assert.equal(offTopic.json.code, 'no_fraction_sum')
+    const wrongBoard = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST', cookie, body: { text: '1/2 + 1/4 = 2/6', levels: sample.levels }
+    })
+    assert.equal(wrongBoard.status, 422)
+    assert.equal(wrongBoard.json.code, 'wrong_result')
+    assert.equal(lessonCount(), 0)
+  })
+
+  it('model üretiminde kaynak modelden gelir, istemcinin source alanı yok sayılır', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const res = await request(ctx.baseUrl, '/api/lessons', {
+      method: 'POST', cookie, body: { text: sample.text, source: 'teacher' }
+    })
+    assert.equal(res.status, 201)
+    assert.equal(res.json.source, 'sample')
+  })
+
+  it('öğrenci numarası sayı olarak gelse de deneme açılır ve teslim edilir', async () => {
+    const cookie = await createTeacherCookie(ctx.baseUrl)
+    const lesson = await request(ctx.baseUrl, '/api/lessons/sample', { method: 'POST', cookie })
+    const opened = await request(ctx.baseUrl, `/api/lessons/${lesson.json.id}/attempts`, {
+      method: 'POST', body: { studentNo: 1001, name: 'Deneme Öğrenci', level: 'basic' }
+    })
+    assert.equal(opened.status, 200)
+    const submitted = await request(ctx.baseUrl, `/api/attempts/${opened.json.attemptId}/submit`, {
+      method: 'POST', body: { studentNo: 1001, answers: { q1: 1, q2: 2, q3: 0 } }
+    })
+    assert.equal(submitted.status, 200)
+    assert.equal(submitted.json.score, 3)
+  })
+})

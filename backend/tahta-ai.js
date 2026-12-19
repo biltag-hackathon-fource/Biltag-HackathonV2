@@ -171,7 +171,7 @@ export function parseOperation(text) {
   return sums[0]
 }
 
-function assertBoardResults(text) {
+export function assertBoardResults(text) {
   const equations = parseEquations(text).map(sides => sides.filter(({ value }) => value))
   if (!equations.every(isConsistent)) throw new TahtaAiError('wrong_result')
 }
