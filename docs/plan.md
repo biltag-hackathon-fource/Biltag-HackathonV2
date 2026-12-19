@@ -157,7 +157,7 @@ Tüm hatalar düz ve tutarlı JSON biçimindedir:
 | `DELETE` | `/api/session` | Herkese açık | — | `200 { active: false }` + çerez sıfırlama (`Max-Age=0`) | `405` |
 | `POST` | `/api/board/read` | Öğretmen çerezi | Ham görsel (`image/png`, `image/jpeg`, `image/webp`, `application/octet-stream`) **veya** JSON `{ image: "<base64\|dataURL>", mimeType?: string }` | `200 { text: string, needsReview: boolean, mimeType: string, byteLength: number }` | `400` (`empty_image`, `invalid_image`, `invalid_json`), `401` (`unauthorized`), `413` (`image_too_large`, `payload_too_large`), `415` (`unsupported_image_format`, `mime_mismatch`, `unsupported_media_type`) |
 | `GET` | `/api/lessons` | Öğretmen çerezi | — | `200 { lessons: Array<{ id, title, text, source, status, createdAt, publishedAt, completed }> }` | `401` (`unauthorized`) |
-| `POST` | `/api/lessons` | Öğretmen çerezi | `{ text: string, levels?: { basic, standard, advanced } }` (`levels` verilmezse `generateLevels(text)` çağrılır) | `201 { id, text, levels, source, status: 'draft' }` | `400` (`invalid_json`, `invalid_lesson`), `401` (`unauthorized`), `413` (`payload_too_large`), `422` (`no_fraction_sum`, `conflicting_sums`) |
+| `POST` | `/api/lessons` | Öğretmen çerezi | `{ text: string, levels?: { basic, standard, advanced } }` (`levels` verilmezse `generateLevels(text)` çağrılır) | `201 { id, text, levels, source, status: 'draft' }` | `400` (`invalid_json`, `invalid_lesson`), `401` (`unauthorized`), `413` (`payload_too_large`), `422` (`no_fraction_sum`, `conflicting_sums`, `wrong_result`) |
 | `POST` | `/api/lessons/sample` | Öğretmen çerezi | — (veya `{}`) | `201 { id, text, levels, source: 'sample', status: 'published' }` | `401` (`unauthorized`) |
 | `GET` | `/api/lessons/:id` | Öğretmen (Ders sahibi) | — | `200 { id, text, levels, source, status, createdAt, publishedAt, completed }` | `401` (`unauthorized`), `403` (`forbidden`), `404` (`not_found`) |
 | `POST` | `/api/lessons/:id/publish` | Öğretmen (Ders sahibi) | — (veya `{}`) | `200 { id, status: 'published', levels: ['basic', 'standard', 'advanced'] }` | `401` (`unauthorized`), `403` (`forbidden`), `404` (`not_found`), `409` (`incomplete_levels`) |
@@ -180,10 +180,10 @@ Tüm hatalar düz ve tutarlı JSON biçimindedir:
 | `forbidden` | `TahtaDataError` (farklı öğretmen oturumu veya yanlış `studentNo`) | `403 Forbidden` |
 | `not_found` | `TahtaDataError` / Eşleşmeyen rota | `404 Not Found` |
 | `method_not_allowed` | Rota katmanı | `405 Method Not Allowed` |
-| `not_published`, `incomplete_levels`, `student_mismatch` | `TahtaDataError` | `409 Conflict` |
+| `not_published`, `incomplete_levels`, `student_mismatch`, `already_published` | `TahtaDataError` | `409 Conflict` |
 | `image_too_large`, `payload_too_large` | `TahtaImageError` / Gövde okuyucu | `413 Payload Too Large` |
 | `unsupported_image_format`, `mime_mismatch`, `unsupported_media_type` | `TahtaImageError` / İçerik tipi kontrolü | `415 Unsupported Media Type` |
-| `no_fraction_sum`, `conflicting_sums` | `TahtaAiError` | `422 Unprocessable Entity` |
+| `no_fraction_sum`, `conflicting_sums`, `wrong_result` | `TahtaAiError` | `422 Unprocessable Entity` |
 | `internal_error` | Beklenmeyen hatalar (iç detay sızdırılmaz) | `500 Internal Server Error` |
 
 ---
@@ -256,3 +256,71 @@ Tüm hatalar düz ve tutarlı JSON biçimindedir:
 4. Öğretmen kendi konu/ders listesini (`GET /api/lessons`) görebilmeli, seçtiği dersin genel sınıf özetini (`GET /api/lessons/:id/summary`) ve "Detayları göster" öğrenci bazlı detaylı incelemesini (`GET /api/lessons/:id/students`, `GET /api/lessons/:id/students/:studentNo`) yalnızca dersin sahibi ise alabilmelidir (başka öğretmene `403`, oturumsuza `401`).
 5. Öğrenci ve öğretmen dahil **hiçbir HTTP yanıtında** cevap anahtarı (`answer` şık indeksi veya `serverOnly` nesnesi) ağ üzerinden dışarı çıkmamalıdır.
 6. `frontend/` dizinindeki hiçbir dosyaya dokunulmamış olmalıdır (`git diff frontend/` boş olmalıdır).
+
+---
+
+## 8. Adım 2 — Eksik Uçlar ve Demo Dayanıklılığı
+
+Bu bölüm, mevcut çalışan kodu ve 93 testi hiç kırmadan eklenecek **taslak düzenleme**, **öğrenci karşılama ekranı için hafif genel ders bilgisi**, **sağlık kontrolü**, **12 saatlik öğretmen oturum süresi** ve **40+ sn yerel CPU AI çıkarımı için zaman aşımı sertleştirmesini** tanımlar.
+
+### 8.1. `database/queries.js` Ek Sözleşmeleri (`[Sonnet]`)
+Mevcut 9 dışa aktarıma hiç dokunulmadan aşağıdaki 2 sorgu eklenir:
+
+1. `export function updateLesson(db, { lessonId, ownerSession, text, levels })`:
+   - **Yetki ve Durum Kontrolleri**:
+     - Ders yoksa `TahtaDataError('not_found')` (`404`).
+     - `ownerSession` boşsa veya `lesson.owner_session !== ownerSession` ise `TahtaDataError('forbidden')` (`403`).
+     - `lesson.status === 'published'` (veya `'draft'` dışında) ise `TahtaDataError('already_published')` (`409`).
+   - **Girdi Doğrulama (`invalid_lesson` -> `400`)**:
+     - `text === undefined && levels === undefined` ise `TahtaDataError('invalid_lesson')`.
+     - `text !== undefined` ise: `typeof text === 'string' && text.trim().length > 0` olmalıdır; aksi halde `TahtaDataError('invalid_lesson')`. Verilmemişse mevcut `lesson.approved_text` korunur.
+     - `levels !== undefined` ise: `levels !== null && typeof levels === 'object' && !Array.isArray(levels)` olmalıdır. `LEVELS` (`'basic'`, `'standard'`, `'advanced'`) içinden en az bir anahtar gönderilmiş olmalı ve gönderilen her düzeyin değeri `typeof levels[l] === 'string'` olmalıdır (aksi halde `TahtaDataError('invalid_lesson')`). Gönderilmeyen (`undefined`) düzeyler mevcut `levels_json` içindeki değerini korur (hem tam hem kısmi düzey güncellemesini destekler).
+   - **Güncelleme ve Dönüş**:
+     - `UPDATE lessons SET approved_text = ?, levels_json = ? WHERE id = ?` sorgusunu çalıştırır (`source` ve `status` korunur).
+     - Dönüş: `{ id: lesson.id, text: nextText, levels: nextLevels, source: lesson.source, status: lesson.status }` (`owner_session` çıktıya eklenmez).
+
+2. `export function getPublicLesson(db, { lessonId })`:
+   - Herkese açık hafif sorgudur; öğretmen oturumu gerektirmez.
+   - `typeof lessonId !== 'string' || lessonId.trim().length === 0` veya ders veritabanında yoksa `TahtaDataError('not_found')` (`404`).
+   - Mevcut `lessonTitle(approved_text)` yardımcısıyla ilk dolu satırdan (en fazla 80 karakter) başlık üretir.
+   - Dönüş: **yalnızca** `{ id, title, status }`.
+   - **Gizlilik sınırı**: Çıktıda kesinlikle `owner_session`, `levels`, tam `text` (`approved_text`), `source`, `answer`, `serverOnly` veya öğrenci/teslim verisi **bulunmaz**.
+
+### 8.2. `backend/tahta-routes.js` Ek Sözleşmeleri (`[Sonnet]`)
+
+1. **Hata Tablosu (`ERRORS`) Güncellemesi**:
+   - `already_published: [409, 'Yayımlanmış ders düzenlenemez.']`
+   - (`wrong_result: [422, 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin.']` korunur.)
+
+2. **Yeni / Güncellenen HTTP Uçları**:
+
+| Metot | Yol | Yetki | İstek Gövdesi | Başarılı Yanıt | Olası Hata Kodları (HTTP) |
+| --- | --- | --- | --- | --- | --- |
+| `PATCH` | `/api/lessons/:id` | Öğretmen (Ders sahibi) | `{ text?: string, levels?: { basic?: string, standard?: string, advanced?: string } }` | `200 { id, text, levels, source, status }` | `400` (`invalid_json`, `invalid_lesson`), `401` (`unauthorized`), `403` (`forbidden`), `404` (`not_found`), `409` (`already_published`), `413` (`payload_too_large`) |
+| `GET` | `/api/lessons/:id/public` | Herkese açık | — | `200 { id, title, status }` | `400` (`invalid_lesson` bozuk URI), `404` (`not_found`), `405` (`method_not_allowed`) |
+| `GET` | `/api/health` | Herkese açık | — | `200 { ok: true }` (`db.prepare('SELECT 1 AS ok').get()` başarılıysa) | `503 { ok: false }` (DB kapalı/hatalıysa, iç hata sızdırmadan), `405` (`method_not_allowed`) |
+| `POST` | `/api/session` | Herkese açık | — | Yeni oturumda `Set-Cookie: tahta_session=<token>; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200` (`12 saat`) ile `201 { active: true }` | `405` |
+
+> Not: `DELETE /api/session` çerez sıfırlaması `Max-Age=0` olarak kalır. `lessons/:id` rotası artık hem `GET` hem `PATCH` kabul eder (`Allow: GET, PATCH`).
+
+### 8.3. `backend/server.js` Zaman Aşımı Sertleştirmesi (`[Neon]`)
+Yerel CPU üzerinde 40+ saniye sürebilen tahta okuma / anlatım üretimi isteklerinin Node HTTP sunucusu tarafından yarıda kesilmemesi için `createAppServer` içinde oluşturulan `server` örneğinde aşağıdaki değerler açıkça atanır:
+- `server.requestTimeout = 0` (istek/yanıt toplam süre sınırı devre dışı)
+- `server.headersTimeout = 60_000` (60 saniye başlık okuma zaman aşımı)
+- `server.keepAliveTimeout = 65_000` (65 saniye kalıcı bağlantı zaman aşımı)
+
+### 8.4. Adım 2 Çakışmasız Görev ve Dalga Planı
+
+| Dalga | Görev | Etiket | Sahip Olunan Dosyalar | Bağımlılık |
+| --- | --- | --- | --- | --- |
+| **Dalga 1** (Paralel) | **Görev 2.1**: `updateLesson` ve `getPublicLesson` sorguları + birim/sızıntı testleri | `[Sonnet]` | `database/queries.js`, `tests/database.test.js` | Yok |
+| **Dalga 1** (Paralel) | **Görev 2.2**: `requestTimeout = 0`, `headersTimeout = 60_000`, `keepAliveTimeout = 65_000` ayarları | `[Neon]` | `backend/server.js` | Yok |
+| **Dalga 2** | **Görev 2.3**: `PATCH /api/lessons/:id`, `GET /api/lessons/:id/public`, `GET /api/health`, `already_published` (409) ve `Max-Age=43200` | `[Sonnet]` | `backend/tahta-routes.js` | Görev 2.1 |
+| **Dalga 3** | **Görev 2.4**: Yeni uçlar, `public` gizlilik sınırı, `Max-Age=43200`, `PATCH` sahiplik/yayımlı ders reddi, `/api/health` (200/503) ve sunucu timeout testleri | `tester` (Hydrogen) | `tests/tahta-routes.test.js` | Görev 2.2 ve Görev 2.3 |
+
+### 8.5. Adım 2 Ek Kabul Kriterleri
+1. Mevcut **93 test** kırılmadan geçmeli; yeni `database` ve `tahta-routes` testleriyle birlikte `npm test` **0 hata** vermelidir.
+2. Taslak ders sahibi `PATCH /api/lessons/:id` ile `text` ve/veya `levels` alanlarını güncelleyebilmeli; ders yayımlandıktan sonra aynı uç `409 already_published` döndürmeli; başka öğretmen `403 forbidden`, oturumsuz istek `401 unauthorized` almalıdır.
+3. `GET /api/lessons/:id/public` yalnızca `{ id, title, status }` döndürmeli; `levels`, `text`, `owner_session`, `answer`, `serverOnly` veya öğrenci verisi kesinlikle sızmamalıdır.
+4. `GET /api/health` sağlıklı veritabanında `200 { ok: true }`, veritabanı hatasında iç detay sızdırmadan `503 { ok: false }` döndürmelidir.
+5. `POST /api/session` yanıtındaki `Set-Cookie` başlığı `Max-Age=43200` içermeli ve `createAppServer()` ile üretilen sunucuda `requestTimeout === 0`, `headersTimeout === 60_000`, `keepAliveTimeout === 65_000` doğrulanmalıdır.

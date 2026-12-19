@@ -44,10 +44,10 @@ Bu belge, **Tek Tahta, Farklı Öğrenme** projesinin Adım 1 (Backend) mimarisi
   - `403`: `forbidden`
   - `404`: `not_found`
   - `405`: `method_not_allowed`
-  - `409`: `not_published`, `incomplete_levels`, `student_mismatch`
+  - `409`: `not_published`, `incomplete_levels`, `student_mismatch`, `already_published`
   - `413`: `image_too_large`, `payload_too_large`
   - `415`: `unsupported_image_format`, `mime_mismatch`, `unsupported_media_type`
-  - `422`: `no_fraction_sum`, `conflicting_sums`
+  - `422`: `no_fraction_sum`, `conflicting_sums`, `wrong_result`
   - `500`: `internal_error` (iç hata mesajı ve yığın izi gizlenir)
 - **Gerekçe**: Mevcut kod tabanındaki (`database/queries.js` satır 1–2) katman ayrımını birebir sürdürür ve istemci (`frontend/api.js`) ile testlerin `body.code` üzerinden kararlı kontrol yapmasını sağlar.
 
@@ -58,3 +58,20 @@ Bu belge, **Tek Tahta, Farklı Öğrenme** projesinin Adım 1 (Backend) mimarisi
   - `[Neon]`: `backend/tahta-image.js`, `tests/tahta-image.test.js`, `backend/server.js` (format/boyut doğrulama, HTTP sunucu sarmalayıcısı ve güvenli statik dosya sunumu).
   - `[Sonnet]`: `database/queries.js`, `tests/database.test.js`, `backend/tahta-routes.js`, `tests/tahta-routes.test.js` (oturum kriptografisi, yetkilendirme, öğrenci bazlı detay sorguları, veri sızıntısı önleme ve uçtan uca güvenlik/akış testleri).
 - **Gerekçe**: Aynı dosyaya iki farklı ajanın dokunmasını yapısal olarak imkânsız kılar; birleştirme çakışmalarını sıfırlar ve güvenlik/gizlilik açısından hassas sınırları tek merkezde toplar.
+
+---
+
+## Karar 7: Taslak Düzenleme (`PATCH /api/lessons/:id`) ve Herkese Açık Ders Bilgisi (`GET /api/lessons/:id/public`)
+- **Karar**:
+  - Öğretmenin yayımlama öncesinde AI veya örnek tarafından üretilen taslak metni ve üç düzey anlatımını düzenleyebilmesi için yalnızca ders sahibine açık `PATCH /api/lessons/:id` (`updateLesson`) eklendi. Ders yayımlandıktan (`status === 'published'`) sonra öğrenci denemeleriyle tutarsızlık oluşmaması için düzenleme `409 Conflict` (`already_published`) ile kilitlenir.
+  - Öğrenci giriş ekranının (`/ogrenci.html`) deneme açmadan önce dersin varlığını, başlığını ve yayımlanma durumunu kontrol edebilmesi için oturum gerektirmeyen `GET /api/lessons/:id/public` (`getPublicLesson`) tanımlandı; yanıt kesin olarak `{ id, title, status }` üçlüsüyle sınırlandı.
+- **Gerekçe**: Öğretmene insan-onaylı düzenleme esnekliği sağlarken yayımlanmış derslerin bütünlüğünü korur; öğrenci ekranına ise `owner_session`, `levels` (materyal metinleri), tam `approved_text`, cevap anahtarı veya öğrenci listesi sızdırmadan güvenli ön kontrol imkânı verir.
+
+---
+
+## Karar 8: Yerel CPU AI Çıkarımı Zaman Aşımı (`requestTimeout = 0`), Sağlık Ucu ve 12 Saat Oturum Ömrü
+- **Karar**:
+  - `backend/server.js` içinde `server.requestTimeout = 0`, `server.headersTimeout = 60_000` ve `server.keepAliveTimeout = 65_000` açıkça ayarlanır.
+  - Öğretmen oturum çerezine `Max-Age=43200` (12 saat) eklenir (`DELETE /api/session` için `Max-Age=0` korunur).
+  - Sunucu ve SQLite canlılığını doğrulamak için `SELECT 1` sorgusu yapan `GET /api/health` (`200 { ok: true }` / hata durumunda sızıntısız `503 { ok: false }`) eklendi.
+- **Gerekçe**: Donanım hızlandırmasız okul/demo bilgisayarlarında 40+ saniye sürebilen yerel model çıkarımlarında HTTP bağlantısının zaman aşımıyla düşmesini önler; 12 saatlik `Max-Age` ise ders/demo günü boyunca tarayıcı kapatılıp açılsa dahi öğretmenin ders sahipliğini kaybetmemesini sağlar.

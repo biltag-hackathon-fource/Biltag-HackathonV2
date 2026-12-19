@@ -8,13 +8,15 @@ import {
   TahtaDataError,
   createLesson,
   getLesson,
+  getPublicLesson,
   getStudentDetail,
   getStudentDetails,
   getSummary,
   listLessons,
   openAttempt,
   publishLesson,
-  submitAttempt
+  submitAttempt,
+  updateLesson
 } from '../database/queries.js'
 import { seedSampleLesson } from '../database/seed.js'
 
@@ -41,6 +43,7 @@ const ERRORS = {
   not_published: [409, 'Ders henüz yayımlanmadı.'],
   incomplete_levels: [409, 'Üç düzey de dolu olmadan ders yayımlanamaz.'],
   student_mismatch: [409, 'Öğrenci numarası ile isim uyuşmuyor.'],
+  already_published: [409, 'Yayımlanmış ders düzenlenemez.'],
   image_too_large: [413, 'Görsel çok büyük.'],
   payload_too_large: [413, 'İstek gövdesi çok büyük.'],
   unsupported_image_format: [415, 'Görsel biçimi desteklenmiyor.'],
@@ -213,7 +216,7 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       const id = randomUUID()
       const token = `${id}.${sign(id, secret)}`
       send(res, 201, { active: true }, {
-        'Set-Cookie': `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/`
+        'Set-Cookie': `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`
       })
     },
     DELETE: (req, res) => send(res, 200, { active: false }, {
@@ -280,6 +283,28 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
     GET: (req, res, p) => {
       const ownerSession = teacher(req)
       ok(res, getLesson(db, { lessonId: decode(p.id, 'invalid_lesson'), ownerSession }))
+    },
+    PATCH: async (req, res, p) => {
+      const ownerSession = teacher(req)
+      const body = await readJson(req)
+      const lessonId = decode(p.id, 'invalid_lesson')
+      const u = updateLesson(db, { lessonId, ownerSession, text: body.text, levels: body.levels })
+      ok(res, { id: u.id, text: u.text, levels: u.levels, source: u.source, status: u.status })
+    }
+  })
+
+  route('lessons/:id/public', {
+    GET: (req, res, p) => ok(res, getPublicLesson(db, { lessonId: decode(p.id, 'invalid_lesson') }))
+  })
+
+  route('health', {
+    GET: (req, res) => {
+      try {
+        db.prepare('SELECT 1 AS ok').get()
+      } catch {
+        return send(res, 503, { ok: false })
+      }
+      send(res, 200, { ok: true })
     }
   })
 

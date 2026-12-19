@@ -5,7 +5,7 @@ import { openDatabase } from '../database/store.js'
 import { seedSampleLesson } from '../database/seed.js'
 import {
   createLesson, publishLesson, openAttempt, submitAttempt, getSummary,
-  listLessons, getLesson, getStudentDetails, getStudentDetail
+  listLessons, getLesson, getStudentDetails, getStudentDetail, updateLesson, getPublicLesson
 } from '../database/queries.js'
 
 // Testlerde yalnızca uydurma öğrenci numarası ve isim kullanılır.
@@ -484,4 +484,103 @@ test('öğretmen sorguları cevap anahtarı, serverOnly ve oturum bilgisi sızd�
     getStudentDetails(db, { lessonId, ownerSession: OWNER }),
     getStudentDetail(db, { lessonId, studentNo: '1002', ownerSession: OWNER })
   )
+})
+
+// --- updateLesson / getPublicLesson ---
+
+function draftLesson() {
+  const db = openDatabase()
+  const { id } = createLesson(db, {
+    ownerSession: OWNER,
+    text: 'Başlık satırı\nİkinci gizli satır',
+    levels: { basic: 'b1', standard: 's1', advanced: 'a1' },
+    source: 'manual'
+  })
+  return { db, lessonId: id }
+}
+
+test('updateLesson: taslakta yalnızca metin güncellenir, düzeyler korunur', () => {
+  const { db, lessonId } = draftLesson()
+  const res = updateLesson(db, { lessonId, ownerSession: OWNER, text: 'Yeni metin' })
+  assert.deepEqual(res, {
+    id: lessonId, text: 'Yeni metin',
+    levels: { basic: 'b1', standard: 's1', advanced: 'a1' },
+    source: 'manual', status: 'draft'
+  })
+  assert.equal('owner_session' in res, false)
+  const saved = getLesson(db, { lessonId, ownerSession: OWNER })
+  assert.equal(saved.text, 'Yeni metin')
+  assert.deepEqual(saved.levels, { basic: 'b1', standard: 's1', advanced: 'a1' })
+})
+
+test('updateLesson: kısmi ve tam düzey güncellemesi kalıcıdır', () => {
+  const { db, lessonId } = draftLesson()
+  const partial = updateLesson(db, { lessonId, ownerSession: OWNER, levels: { basic: 'b2' } })
+  assert.deepEqual(partial.levels, { basic: 'b2', standard: 's1', advanced: 'a1' })
+  assert.equal(partial.text, 'Başlık satırı\nİkinci gizli satır')
+  assert.deepEqual(getLesson(db, { lessonId, ownerSession: OWNER }).levels, partial.levels)
+
+  const full = updateLesson(db, {
+    lessonId, ownerSession: OWNER, text: 'T3',
+    levels: { basic: 'b3', standard: 's3', advanced: 'a3' }
+  })
+  assert.deepEqual(full.levels, { basic: 'b3', standard: 's3', advanced: 'a3' })
+  const saved = getLesson(db, { lessonId, ownerSession: OWNER })
+  assert.equal(saved.text, 'T3')
+  assert.deepEqual(saved.levels, full.levels)
+  assert.equal(saved.status, 'draft')
+  assert.equal(saved.source, 'manual')
+})
+
+test('updateLesson: olmayan ders, başka/boş oturum ve yayımlanmış ders reddedilir', () => {
+  const { db, lessonId } = draftLesson()
+  assert.throws(() => updateLesson(db, { lessonId: 'yok', ownerSession: OWNER, text: 'x' }), code('not_found'))
+  assert.throws(() => updateLesson(db, { lessonId, ownerSession: 'baska', text: 'x' }), code('forbidden'))
+  assert.throws(() => updateLesson(db, { lessonId, ownerSession: '', text: 'x' }), code('forbidden'))
+  assert.throws(() => updateLesson(db, { lessonId, ownerSession: undefined, text: 'x' }), code('forbidden'))
+  const { db: pdb, lessonId: pid } = publishedLesson()
+  assert.throws(() => updateLesson(pdb, { lessonId: pid, ownerSession: OWNER, text: 'x' }), code('already_published'))
+  assert.equal(getLesson(pdb, { lessonId: pid, ownerSession: OWNER }).text, sample.text)
+})
+
+test('updateLesson: geçersiz girdiler invalid_lesson verir ve ders değişmez', () => {
+  const { db, lessonId } = draftLesson()
+  const before = getLesson(db, { lessonId, ownerSession: OWNER })
+  const bad = [
+    {},
+    { text: '' }, { text: '   \n ' }, { text: 123 }, { text: null },
+    { levels: null }, { levels: [] }, { levels: {} }, { levels: 'x' },
+    { levels: { basic: 123 } }, { levels: { basic: 'ok', standard: 5 } },
+    { levels: { foo: 'x' } }
+  ]
+  for (const input of bad)
+    assert.throws(() => updateLesson(db, { lessonId, ownerSession: OWNER, ...input }), code('invalid_lesson'))
+  assert.deepEqual(getLesson(db, { lessonId, ownerSession: OWNER }), before)
+})
+
+test('getPublicLesson: taslak ve yayımlanmış derste yalnızca id, title, status döner', () => {
+  const { db, lessonId } = draftLesson()
+  const draft = getPublicLesson(db, { lessonId })
+  assert.deepEqual(Object.keys(draft).sort(), ['id', 'status', 'title'])
+  assert.deepEqual(draft, { id: lessonId, title: 'Başlık satırı', status: 'draft' })
+  publishLesson(db, { lessonId, ownerSession: OWNER })
+  const pub = getPublicLesson(db, { lessonId })
+  assert.deepEqual(Object.keys(pub).sort(), ['id', 'status', 'title'])
+  assert.equal(pub.status, 'published')
+})
+
+test('getPublicLesson: olmayan veya geçersiz kimlik not_found verir', () => {
+  const { db } = draftLesson()
+  for (const lessonId of ['yok', '', '   ', undefined, null, 42])
+    assert.throws(() => getPublicLesson(db, { lessonId }), code('not_found'))
+})
+
+test('getPublicLesson: gizli alan, tam metin, düzey ve öğrenci verisi sızmaz', () => {
+  const { db, lessonId } = publishedLesson()
+  open(db, lessonId, '101')
+  const json = JSON.stringify(getPublicLesson(db, { lessonId }))
+  for (const needle of ['levels', 'approved_text', 'owner_session', OWNER, 'source', 'answer', 'serverOnly', '101', nameOf('101')])
+    assert.equal(json.includes(needle), false, needle)
+  const { db: d2, lessonId: id2 } = draftLesson()
+  assert.equal(JSON.stringify(getPublicLesson(d2, { lessonId: id2 })).includes('İkinci gizli satır'), false)
 })

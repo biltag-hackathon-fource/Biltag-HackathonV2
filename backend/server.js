@@ -139,6 +139,9 @@ export function createAppServer({ db, dbPath, sessionSecret, frontendDir, ai } =
     }
   })
 
+  server.requestTimeout = 0
+  server.headersTimeout = 60_000
+  server.keepAliveTimeout = 65_000
   server.db = database
 
   if (ownsDb) {

@@ -59,7 +59,11 @@ async function startTestServer({ ai } = {}) {
 
   const cleanup = async () => {
     await new Promise((resolve) => server.close(resolve))
-    db.close()
+    try {
+      db.close()
+    } catch {
+      // already closed
+    }
     await rm(frontendDir, { recursive: true, force: true })
   }
 
@@ -534,6 +538,145 @@ describe('HTTP API ve Statik Sunucu', () => {
         const res = await request(ctx.baseUrl, badPath)
         assert.ok(res.status === 403 || res.status === 404, `${badPath} için 403/404 bekleniyordu, gelen: ${res.status}`)
       }
+    })
+  })
+
+  describe('Adım 2 — Eksik uçlar ve demo dayanıklılığı', () => {
+    it('PATCH /api/lessons/:id taslak dersi günceller, yetki ve durum sınırlarını korur', async () => {
+      const teacherA = await createTeacherCookie(ctx.baseUrl)
+      const teacherB = await createTeacherCookie(ctx.baseUrl)
+
+      const created = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie: teacherA,
+        body: { text: sample.text }
+      })
+      assert.equal(created.status, 201)
+      const lessonId = created.json.id
+
+      const unauth = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        body: { text: '1/2 + 1/4 = 3/4' }
+      })
+      assert.equal(unauth.status, 401)
+      assert.equal(unauth.json.code, 'unauthorized')
+
+      const forbidden = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        cookie: teacherB,
+        body: { text: '1/2 + 1/4 = 3/4' }
+      })
+      assert.equal(forbidden.status, 403)
+      assert.equal(forbidden.json.code, 'forbidden')
+
+      const notFound = await request(ctx.baseUrl, '/api/lessons/olmayan-ders', {
+        method: 'PATCH',
+        cookie: teacherA,
+        body: { text: '1/2 + 1/4 = 3/4' }
+      })
+      assert.equal(notFound.status, 404)
+      assert.equal(notFound.json.code, 'not_found')
+
+      const invalidBody = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        cookie: teacherA,
+        body: {}
+      })
+      assert.equal(invalidBody.status, 400)
+      assert.equal(invalidBody.json.code, 'invalid_lesson')
+
+      const updated = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        cookie: teacherA,
+        body: {
+          text: 'Güncellenmiş: 1/2 + 1/4 = 3/4',
+          levels: { basic: 'Yeni temel anlatım: 1/2 + 1/4 = 3/4.' }
+        }
+      })
+      assert.equal(updated.status, 200)
+      assert.equal(updated.json.id, lessonId)
+      assert.equal(updated.json.text, 'Güncellenmiş: 1/2 + 1/4 = 3/4')
+      assert.equal(updated.json.levels.basic, 'Yeni temel anlatım: 1/2 + 1/4 = 3/4.')
+      assert.equal(updated.json.levels.standard, created.json.levels.standard)
+      assert.equal(updated.json.status, 'draft')
+
+      const published = await request(ctx.baseUrl, `/api/lessons/${lessonId}/publish`, {
+        method: 'POST',
+        cookie: teacherA
+      })
+      assert.equal(published.status, 200)
+
+      const alreadyPublished = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
+        method: 'PATCH',
+        cookie: teacherA,
+        body: { text: 'Yayımlandıktan sonra değişiklik' }
+      })
+      assert.equal(alreadyPublished.status, 409)
+      assert.equal(alreadyPublished.json.code, 'already_published')
+    })
+
+    it('GET /api/lessons/:id/public herkese açık özet döner ve gizli alan sızdırmaz', async () => {
+      const teacher = await createTeacherCookie(ctx.baseUrl)
+      const draft = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie: teacher,
+        body: { text: sample.text }
+      })
+      assert.equal(draft.status, 201)
+
+      const publicDraft = await request(ctx.baseUrl, `/api/lessons/${draft.json.id}/public`)
+      assert.equal(publicDraft.status, 200)
+      assert.deepEqual(Object.keys(publicDraft.json).sort(), ['id', 'status', 'title'])
+      assert.equal(publicDraft.json.id, draft.json.id)
+      assert.equal(publicDraft.json.status, 'draft')
+      assert.equal(publicDraft.json.title, sample.text)
+      assertNoForbiddenKeys(publicDraft.json, [
+        'levels', 'text', 'approved_text', 'owner_session', 'answer', 'serverOnly', 'students'
+      ])
+
+      const sampled = await request(ctx.baseUrl, '/api/lessons/sample', { method: 'POST', cookie: teacher })
+      assert.equal(sampled.status, 201)
+
+      const publicPublished = await request(ctx.baseUrl, `/api/lessons/${sampled.json.id}/public`)
+      assert.equal(publicPublished.status, 200)
+      assert.equal(publicPublished.json.status, 'published')
+      assertNoForbiddenKeys(publicPublished.json, [
+        'levels', 'text', 'approved_text', 'owner_session', 'answer', 'serverOnly', 'students'
+      ])
+
+      const missing = await request(ctx.baseUrl, '/api/lessons/olmayan-ders/public')
+      assert.equal(missing.status, 404)
+      assert.equal(missing.json.code, 'not_found')
+    })
+
+    it('GET /api/health sağlıklı durumda 200, kapalı DB durumunda sızıntısız 503 döner', async () => {
+      const okRes = await request(ctx.baseUrl, '/api/health')
+      assert.equal(okRes.status, 200)
+      assert.deepEqual(okRes.json, { ok: true })
+
+      ctx.db.close()
+
+      const failRes = await request(ctx.baseUrl, '/api/health')
+      assert.equal(failRes.status, 503)
+      assert.deepEqual(failRes.json, { ok: false })
+    })
+
+    it('oturum çerezinde 12 saatlik Max-Age=43200 ve silmede Max-Age=0 gönderir', async () => {
+      const created = await request(ctx.baseUrl, '/api/session', { method: 'POST' })
+      assert.equal(created.status, 201)
+      const setCookie = created.headers.get('set-cookie') ?? ''
+      assert.match(setCookie, /\bMax-Age=43200\b/i)
+      const cookie = setCookie.split(';', 1)[0]
+
+      const deleted = await request(ctx.baseUrl, '/api/session', { method: 'DELETE', cookie })
+      assert.equal(deleted.status, 200)
+      assert.match(deleted.headers.get('set-cookie') ?? '', /\bMax-Age=0\b/i)
+    })
+
+    it('createAppServer uzun AI çıkarımı için zaman aşımı ayarlarını uygular', () => {
+      assert.equal(ctx.server.requestTimeout, 0)
+      assert.equal(ctx.server.headersTimeout, 60_000)
+      assert.equal(ctx.server.keepAliveTimeout, 65_000)
     })
   })
 })
