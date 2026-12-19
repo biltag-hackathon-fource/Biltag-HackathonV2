@@ -114,7 +114,10 @@ function verifySession(req, secret) {
 
 function readBuffer(req, limit, tooLargeCode) {
   const declared = Number(req.headers['content-length'])
-  if (Number.isFinite(declared) && declared > limit) return Promise.reject(new ApiError(tooLargeCode))
+  let exceeded = Number.isFinite(declared) && declared > limit
+  if (req.readableEnded) {
+    return exceeded ? Promise.reject(new ApiError(tooLargeCode)) : Promise.resolve(Buffer.alloc(0))
+  }
   return new Promise((resolve, reject) => {
     const chunks = []
     let total = 0
@@ -124,20 +127,25 @@ function readBuffer(req, limit, tooLargeCode) {
       req.off('error', onError)
     }
     const onData = chunk => {
+      if (exceeded) return
       total += chunk.length
       if (total > limit) {
-        cleanup()
-        req.pause()
-        reject(new ApiError(tooLargeCode))
+        exceeded = true
+        chunks.length = 0
         return
       }
       chunks.push(chunk)
     }
-    const onEnd = () => { cleanup(); resolve(Buffer.concat(chunks)) }
+    const onEnd = () => {
+      cleanup()
+      if (exceeded) reject(new ApiError(tooLargeCode))
+      else resolve(Buffer.concat(chunks))
+    }
     const onError = err => { cleanup(); reject(err) }
     req.on('data', onData)
     req.on('end', onEnd)
     req.on('error', onError)
+    if (exceeded) req.resume()
   })
 }
 
@@ -348,8 +356,7 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       if (res.headersSent) {
         res.end()
       } else {
-        const closing = status === 413 ? { Connection: 'close' } : {}
-        send(res, status, body, closing)
+        send(res, status, body)
       }
     }
     return true
