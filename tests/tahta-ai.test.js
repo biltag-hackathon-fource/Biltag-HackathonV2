@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, mock, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { readBoard, generateLevels, parseOperation, areLevelsValid } from '../backend/tahta-ai.js'
@@ -176,4 +176,108 @@ test('başlık ve saatteki iki nokta bölme sayılmaz', async () => {
     'Soru 1:1/2 + 1/4',
     'Saat 09:00 – 12:00\n1/2 + 1/4 = 3/4'
   ]) assert.equal((await generateLevels(text)).source, 'sample', text)
+})
+
+const image = { bytes: Buffer.from('tahta'), mimeType: 'image/png' }
+const modelLevels = {
+  basic: 'Bir pastayı dört eş dilime böl. 1/2 iki dilim, 1/4 bir dilimdir. 1/2 + 1/4 = 3/4.',
+  standard: 'Paydaları eşitle: 1/2 = 2/4. Sonra topla: 2/4 + 1/4 = 3/4.',
+  advanced: 'Ali yolun 1/2 kadarını, sonra 1/4 kadarını yürüdü. 1/2 + 1/4 = 3/4. Kalan: 1 - 3/4 = 1/4.'
+}
+const reply = content => Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] })
+
+function useModel(...replies) {
+  process.env.GEMINI_API_KEY = 'deneme-anahtari'
+  const pending = [...replies]
+  return mock.method(globalThis, 'fetch', async () => {
+    const next = pending.length > 1 ? pending.shift() : pending[0]
+    if (next instanceof Error) throw next
+    return next.clone()
+  })
+}
+const sentBody = fetchMock => JSON.parse(fetchMock.mock.calls[0].arguments[1].body)
+
+beforeEach(() => {
+  delete process.env.GEMINI_API_KEY
+  mock.method(console, 'warn', () => {})
+})
+afterEach(() => mock.restoreAll())
+
+test('okuma görseli modele gönderir ve satırları birleştirir', async () => {
+  const fetchMock = useModel(reply({ lines: ['Kesirlerde Toplama', '1/2 + 1/4 = ?', '2/4 + 1/4 = 3/4'] }))
+  assert.deepEqual(await readBoard(image), {
+    text: 'Kesirlerde Toplama\n1/2 + 1/4 = ?\n2/4 + 1/4 = 3/4',
+    needsReview: false
+  })
+  const body = sentBody(fetchMock)
+  assert.equal(body.model, 'gemini-helium')
+  assert.equal(
+    body.messages.at(-1).content.at(-1).image_url.url,
+    `data:image/png;base64,${image.bytes.toString('base64')}`
+  )
+  assert.equal(fetchMock.mock.calls[0].arguments[1].headers.Authorization, 'Bearer deneme-anahtari')
+})
+
+test('LaTeX ve tek karakterli kesirler a/b biçimine çevrilir', async () => {
+  useModel(reply({ lines: ['$\\frac{1}{2} + \\frac{1}{4}$ = ¾', '1½ bütün'] }))
+  assert.deepEqual(await readBoard(image), { text: '1/2 + 1/4 = 3/4\n1 1/2 bütün', needsReview: false })
+})
+
+test('şüpheli okuma metni korur ve kontrol ister', async () => {
+  for (const line of ['12 + 14', '1/2 + [?]', '1/2 + 1/4 = 3/4 [?]', '1/2 + 1/4 = 2/6']) {
+    useModel(reply({ lines: [line] }))
+    assert.deepEqual(await readBoard(image), { text: line, needsReview: true }, line)
+  }
+})
+
+test('anahtar yoksa dışarıya istek gitmez', async () => {
+  const fetchMock = useModel(reply(modelLevels))
+  delete process.env.GEMINI_API_KEY
+  assert.deepEqual(await readBoard(image), { text: '', needsReview: true })
+  assert.equal((await generateLevels(sample.text)).source, 'sample')
+  assert.equal(fetchMock.mock.callCount(), 0)
+})
+
+test('kota dolarsa tekrar denenmeden hazır örneğe düşülür', async () => {
+  const fetchMock = useModel(new Response('', { status: 429 }))
+  assert.equal((await generateLevels(sample.text)).source, 'sample')
+  assert.equal(fetchMock.mock.callCount(), 1)
+})
+
+test('okuma sırasında servis kesilirse elle girişe düşülür', async () => {
+  for (const failure of [new TypeError('fetch failed'), new Response('', { status: 500 }), reply({ lines: 'x' }), reply(null)]) {
+    useModel(failure)
+    assert.deepEqual(await readBoard(image), { text: '', needsReview: true })
+  }
+})
+
+test('doğrulanan model anlatımları döner, modele doğru adımlar verilir', async () => {
+  const fetchMock = useModel(reply(modelLevels))
+  assert.deepEqual(await generateLevels('1/2 + 1/4 = ?'), { levels: modelLevels, source: 'model' })
+  assert.match(sentBody(fetchMock).messages.at(-1).content, /1\/2 = 2\/4\n2\/4 \+ 1\/4 = 3\/4/)
+})
+
+test('ilk anlatım hatalıysa bir kez daha denenir', async () => {
+  const fetchMock = useModel(reply({ ...modelLevels, advanced: '1/2 + 1/4 = 2/6' }), reply(modelLevels))
+  assert.equal((await generateLevels(sample.text)).source, 'model')
+  assert.equal(fetchMock.mock.callCount(), 2)
+})
+
+test('anlatımlar doğrulanamazsa hazır örneğe düşülür', async () => {
+  const fetchMock = useModel(reply({ ...modelLevels, advanced: '2/4 + 2/4 = 4/4 = 1. 1/2 + 1/4 = 3/4' }))
+  assert.deepEqual(await generateLevels(sample.text), { levels: sample.levels, source: 'sample' })
+  assert.equal(fetchMock.mock.callCount(), 2)
+})
+
+test('üretim sırasında servis kesilirse tekrar denenmeden hazır örneğe düşülür', async () => {
+  const fetchMock = useModel(new TypeError('fetch failed'))
+  assert.equal((await generateLevels(sample.text)).source, 'sample')
+  assert.equal(fetchMock.mock.callCount(), 1)
+})
+
+test('konu dışı veya hatalı metin modele gönderilmez', async () => {
+  const fetchMock = useModel(reply(modelLevels))
+  await assert.rejects(generateLevels('Fotosentez'), { code: 'no_fraction_sum' })
+  await assert.rejects(generateLevels('1/2 + 1/4 = 2/6'), { code: 'wrong_result' })
+  assert.equal(fetchMock.mock.callCount(), 0)
 })
