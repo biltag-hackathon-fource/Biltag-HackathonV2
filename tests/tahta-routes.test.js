@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
 import { openDatabase } from '../database/store.js'
 import { createLesson } from '../database/queries.js'
 import { createAppServer } from '../backend/server.js'
@@ -12,12 +13,15 @@ import { MAX_IMAGE_BYTES } from '../backend/tahta-image.js'
 
 const sample = JSON.parse(readFileSync(new URL('../docs/tek-tahta.json', import.meta.url), 'utf8'))
 
-const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
-const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
-const WEBP_BYTES = Buffer.from([
-  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
-  0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20
-])
+const PNG_BYTES = await sharp({
+  create: { width: 120, height: 80, channels: 3, background: { r: 245, g: 245, b: 240 } }
+}).png().toBuffer()
+const JPEG_BYTES = await sharp({
+  create: { width: 120, height: 80, channels: 3, background: { r: 245, g: 245, b: 240 } }
+}).jpeg().toBuffer()
+const WEBP_BYTES = await sharp({
+  create: { width: 120, height: 80, channels: 3, background: { r: 245, g: 245, b: 240 } }
+}).webp().toBuffer()
 const SVG_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8')
 
 function collectKeys(value, keys = new Set()) {
@@ -180,11 +184,11 @@ describe('HTTP API ve Statik Sunucu', () => {
     it('ham PNG, JPEG ve WebP görsellerini kabul eder', async () => {
       const cookie = await createTeacherCookie(ctx.baseUrl)
 
-      for (const [contentType, bytes, expectedMime] of [
-        ['image/png', PNG_BYTES, 'image/png'],
-        ['image/jpeg', JPEG_BYTES, 'image/jpeg'],
-        ['image/webp', WEBP_BYTES, 'image/webp'],
-        ['application/octet-stream', PNG_BYTES, 'image/png']
+      for (const [contentType, bytes] of [
+        ['image/png', PNG_BYTES],
+        ['image/jpeg', JPEG_BYTES],
+        ['image/webp', WEBP_BYTES],
+        ['application/octet-stream', PNG_BYTES]
       ]) {
         const res = await request(ctx.baseUrl, '/api/board/read', {
           method: 'POST',
@@ -193,10 +197,12 @@ describe('HTTP API ve Statik Sunucu', () => {
           body: bytes
         })
         assert.equal(res.status, 200)
-        assert.equal(res.json.mimeType, expectedMime)
-        assert.equal(res.json.byteLength, bytes.byteLength)
+        assert.equal(res.json.mimeType, 'image/jpeg')
+        assert.equal(res.json.width, 120)
+        assert.equal(res.json.height, 80)
+        assert.ok(res.json.byteLength > 0)
         assert.equal(res.json.needsReview, false)
-        assert.equal(res.json.text, `okunan:${expectedMime}:${bytes.byteLength}`)
+        assert.equal(res.json.text, `okunan:image/jpeg:${res.json.byteLength}`)
       }
     })
 
@@ -209,7 +215,9 @@ describe('HTTP API ve Statik Sunucu', () => {
         body: { image: PNG_BYTES.toString('base64') }
       })
       assert.equal(rawB64.status, 200)
-      assert.equal(rawB64.json.mimeType, 'image/png')
+      assert.equal(rawB64.json.mimeType, 'image/jpeg')
+      assert.equal(rawB64.json.width, 120)
+      assert.equal(rawB64.json.height, 80)
 
       const dataUrl = await request(ctx.baseUrl, '/api/board/read', {
         method: 'POST',
@@ -221,6 +229,80 @@ describe('HTTP API ve Statik Sunucu', () => {
       })
       assert.equal(dataUrl.status, 200)
       assert.equal(dataUrl.json.mimeType, 'image/jpeg')
+      assert.equal(dataUrl.json.width, 120)
+      assert.equal(dataUrl.json.height, 80)
+    })
+
+    it('çok küçük görseli (32x32) 400 image_too_small ile reddeder', async () => {
+      const cookie = await createTeacherCookie(ctx.baseUrl)
+      const tinyPng = await sharp({
+        create: { width: 32, height: 32, channels: 3, background: { r: 255, g: 255, b: 255 } }
+      }).png().toBuffer()
+
+      const res = await request(ctx.baseUrl, '/api/board/read', {
+        method: 'POST',
+        cookie,
+        headers: { 'Content-Type': 'image/png' },
+        body: tinyPng
+      })
+      assert.equal(res.status, 400)
+      assert.equal(res.json.code, 'image_too_small')
+    })
+
+    it('EXIF Orientation 6 (300x150) ve büyük görseli (2400x1600) doğru ön işleyip readBoard\'a iletir', async () => {
+      let captured = null
+      const customCtx = await startTestServer({
+        ai: {
+          readBoard: async ({ bytes, mimeType }) => {
+            captured = { bytes, mimeType }
+            return { text: '1/2 + 1/4 = 3/4', needsReview: false }
+          }
+        }
+      })
+      try {
+        const cookie = await createTeacherCookie(customCtx.baseUrl)
+
+        const rotatedInput = await sharp({
+          create: { width: 300, height: 150, channels: 3, background: { r: 240, g: 240, b: 235 } }
+        }).jpeg().withMetadata({ orientation: 6 }).toBuffer()
+
+        const rotRes = await request(customCtx.baseUrl, '/api/board/read', {
+          method: 'POST',
+          cookie,
+          headers: { 'Content-Type': 'image/jpeg' },
+          body: rotatedInput
+        })
+        assert.equal(rotRes.status, 200)
+        assert.equal(rotRes.json.mimeType, 'image/jpeg')
+        assert.equal(rotRes.json.width, 150)
+        assert.equal(rotRes.json.height, 300)
+        assert.equal(captured.mimeType, 'image/jpeg')
+        const rotMeta = await sharp(captured.bytes).metadata()
+        assert.equal(rotMeta.width, 150)
+        assert.equal(rotMeta.height, 300)
+        assert.equal(rotMeta.channels, 3)
+
+        const largeInput = await sharp({
+          create: { width: 2400, height: 1600, channels: 3, background: { r: 250, g: 250, b: 245 } }
+        }).png().toBuffer()
+
+        const largeRes = await request(customCtx.baseUrl, '/api/board/read', {
+          method: 'POST',
+          cookie,
+          headers: { 'Content-Type': 'image/png' },
+          body: largeInput
+        })
+        assert.equal(largeRes.status, 200)
+        assert.equal(largeRes.json.mimeType, 'image/jpeg')
+        assert.equal(largeRes.json.width, 1600)
+        assert.equal(largeRes.json.height, 1067)
+        assert.equal(captured.mimeType, 'image/jpeg')
+        const largeMeta = await sharp(captured.bytes).metadata()
+        assert.equal(largeMeta.width, 1600)
+        assert.equal(largeMeta.height, 1067)
+      } finally {
+        await customCtx.cleanup()
+      }
     })
 
     it('boş, 5 MB üzeri, desteklenmeyen format ve MIME uyuşmazlığını reddeder', async () => {
