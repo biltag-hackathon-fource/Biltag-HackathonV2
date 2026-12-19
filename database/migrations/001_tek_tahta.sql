@@ -1,5 +1,12 @@
--- Tek Tahta, Farklı Öğrenme: ders, deneme ve soru sonuçları.
--- Kişisel veri tutulmaz; oturumlar takma kimliktir.
+-- Tek Tahta, Farklı Öğrenme: öğrenci, ders, deneme ve soru sonuçları.
+-- Öğrenci numarası birincil anahtardır ve öğrenci ismiyle bağlanır.
+-- Öğretmen tarafında ders sahipliği tarayıcı oturumuyla tutulur.
+
+CREATE TABLE IF NOT EXISTS students (
+  student_no TEXT PRIMARY KEY CHECK (student_no GLOB '[0-9]*' AND student_no NOT GLOB '*[^0-9]*'),
+  name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 
 CREATE TABLE IF NOT EXISTS lessons (
   id            TEXT PRIMARY KEY,
@@ -15,14 +22,14 @@ CREATE TABLE IF NOT EXISTS lessons (
 CREATE TABLE IF NOT EXISTS attempts (
   id           TEXT PRIMARY KEY,
   lesson_id    TEXT NOT NULL REFERENCES lessons(id),
-  session_id   TEXT NOT NULL,
+  student_no   TEXT NOT NULL REFERENCES students(student_no),
   level        TEXT NOT NULL CHECK (level IN ('basic', 'standard', 'advanced')),
   answers_json TEXT,
   score        INTEGER,
   total        INTEGER,
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   submitted_at TEXT,
-  UNIQUE (lesson_id, session_id)
+  UNIQUE (lesson_id, student_no)
 );
 
 CREATE TABLE IF NOT EXISTS attempt_results (

@@ -52,18 +52,49 @@ export function publishLesson(db, { lessonId, ownerSession }) {
   return { id: lessonId, levels: [...LEVELS] }
 }
 
-// Ders ve oturum çifti için tek deneme: yoksa açar, varsa aynısını (ilk düzeyiyle) döner.
-export function openAttempt(db, { lessonId, sessionId, level }) {
+// Öğrenci numarası yalnızca rakam (1–12 hane); isim (ad soyad) 2–60 karakter.
+const STUDENT_NO = /^[0-9]{1,12}$/
+
+function checkStudentNo(studentNo) {
+  if (typeof studentNo !== 'string' || !STUDENT_NO.test(studentNo)) fail('invalid_student')
+  return studentNo
+}
+
+function cleanName(name) {
+  if (typeof name !== 'string') fail('invalid_student')
+  const cleaned = name.trim().replace(/\s+/g, ' ')
+  if (cleaned.length < 2 || cleaned.length > 60) fail('invalid_student')
+  return cleaned
+}
+
+const sameName = (a, b) => a.toLocaleLowerCase('tr') === b.toLocaleLowerCase('tr')
+
+// Numara ilk kez geliyorsa öğrenciyi isimle kaydeder; kayıtlıysa isim eşleşmelidir.
+function ensureStudent(db, studentNo, name) {
+  const existing = db.prepare('SELECT name FROM students WHERE student_no = ?').get(studentNo)
+  if (!existing) {
+    db.prepare('INSERT INTO students (student_no, name) VALUES (?, ?)').run(studentNo, name)
+  } else if (!sameName(existing.name, name)) {
+    fail('student_mismatch')
+  }
+}
+
+// Ders ve öğrenci numarası çifti için tek deneme: yoksa açar, varsa aynısını (ilk düzeyiyle) döner.
+export function openAttempt(db, { lessonId, studentNo, name, level }) {
   if (!LEVELS.includes(level)) fail('invalid_level')
-  if (!filled(sessionId)) fail('invalid_session')
+  checkStudentNo(studentNo)
+  const cleanedName = cleanName(name)
   const lesson = findLesson(db, lessonId)
   if (lesson.status !== 'published') fail('not_published')
-  db.prepare(
-    'INSERT INTO attempts (id, lesson_id, session_id, level) VALUES (?, ?, ?, ?) ON CONFLICT (lesson_id, session_id) DO NOTHING'
-  ).run(randomUUID(), lessonId, sessionId, level)
-  const attempt = db.prepare(
-    'SELECT id, level, answers_json, submitted_at FROM attempts WHERE lesson_id = ? AND session_id = ?'
-  ).get(lessonId, sessionId)
+  const attempt = transaction(db, () => {
+    ensureStudent(db, studentNo, cleanedName)
+    db.prepare(
+      'INSERT INTO attempts (id, lesson_id, student_no, level) VALUES (?, ?, ?, ?) ON CONFLICT (lesson_id, student_no) DO NOTHING'
+    ).run(randomUUID(), lessonId, studentNo, level)
+    return db.prepare(
+      'SELECT id, level, answers_json, submitted_at FROM attempts WHERE lesson_id = ? AND student_no = ?'
+    ).get(lessonId, studentNo)
+  })
   return {
     attemptId: attempt.id,
     level: attempt.level,
@@ -74,10 +105,10 @@ export function openAttempt(db, { lessonId, sessionId, level }) {
 }
 
 // Teslim tek işlemde yazılır. Zaten teslim edildiyse mevcut sonuç döner, hiçbir şey yazılmaz.
-export function submitAttempt(db, { attemptId, sessionId, answers }) {
+export function submitAttempt(db, { attemptId, studentNo, answers }) {
   return transaction(db, () => {
     const attempt = db.prepare('SELECT * FROM attempts WHERE id = ?').get(attemptId) ?? fail('not_found')
-    if (attempt.session_id !== sessionId) fail('forbidden')
+    if (attempt.student_no !== studentNo) fail('forbidden')
     if (attempt.submitted_at) return studentResult(attempt.answers_json)
 
     let graded
@@ -95,7 +126,7 @@ export function submitAttempt(db, { attemptId, sessionId, answers }) {
   })
 }
 
-// Sınıf özeti: yalnızca teslim edilmiş denemeler. Tekrar önerisi en düşük oranlı kazanım,
+// Sınıf özeti: yalnızca teslim edilmiş denemeler ve teslim eden öğrenciler. Tekrar önerisi en düşük oranlı kazanım,
 // eşitlikte ders sırasındaki ilk kazanım.
 export function getSummary(db, { lessonId, ownerSession }) {
   const lesson = findLesson(db, lessonId)
@@ -117,16 +148,27 @@ export function getSummary(db, { lessonId, ownerSession }) {
     return { id, label, correct, total, percent: total ? Math.round((correct * 100) / total) : null }
   })
 
-  if (completed === 0) return { completed, objectives: list, recommendation: null, message: 'Henüz teslim yok' }
+  // Teslim eden öğrenciler, numaraya göre (sayısal) sıralı.
+  const students = db.prepare(`
+    SELECT a.student_no AS studentNo, s.name, a.level, a.score, a.total
+    FROM attempts a JOIN students s ON s.student_no = a.student_no
+    WHERE a.lesson_id = ? AND a.submitted_at IS NOT NULL
+    ORDER BY CAST(a.student_no AS INTEGER), a.student_no`).all(lessonId)
+    .map(s => ({ ...s }))
+
+  if (completed === 0)
+    return { completed, objectives: list, students, recommendation: null, message: 'Henüz teslim yok' }
 
   let lowest = null
   for (const o of list) {
     if (o.correct < o.total && (!lowest || o.correct * lowest.total < lowest.correct * o.total)) lowest = o
   }
-  if (!lowest) return { completed, objectives: list, recommendation: null, message: 'Tekrar gerekmiyor' }
+  if (!lowest)
+    return { completed, objectives: list, students, recommendation: null, message: 'Tekrar gerekmiyor' }
   return {
     completed,
     objectives: list,
+    students,
     recommendation: { id: lowest.id, label: lowest.label },
     message: `Tekrar önerisi: ${lowest.label}`
   }
