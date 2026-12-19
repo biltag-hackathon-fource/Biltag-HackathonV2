@@ -282,6 +282,17 @@ describe('HTTP API ve Statik Sunucu', () => {
       assert.equal(offTopic.status, 422)
       assert.equal(offTopic.json.code, 'no_fraction_sum')
 
+      const wrongResult = await request(ctx.baseUrl, '/api/lessons', {
+        method: 'POST',
+        cookie,
+        body: { text: '1/2 + 1/4 = 2/3' }
+      })
+      assert.equal(wrongResult.status, 422)
+      assert.deepEqual(wrongResult.json, {
+        code: 'wrong_result',
+        error: 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin.'
+      })
+
       const created = await request(ctx.baseUrl, '/api/lessons', {
         method: 'POST',
         cookie,
