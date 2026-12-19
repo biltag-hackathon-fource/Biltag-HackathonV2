@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1E5643">
+  <title>Öğrenci Ekranı | Tek Tahta</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./ogrenci.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Ana içeriğe geç</a>
+
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="./index.html" aria-label="Tek Tahta ana sayfası">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="14" rx="2"></rect>
+            <path d="M7 8h10M7 12h6M12 17v4M8 21h8"></path>
+          </svg>
+        </span>
+        <span class="brand-text">
+          Tek Tahta
+          <small>Farklı Öğrenme</small>
+        </span>
+      </a>
+
+      <nav aria-label="Ana menü">
+        <ul class="nav-links">
+          <li><a href="./index.html">Öğretmen Tahtası</a></li>
+          <li>
+            <a id="student-link" href="./ogrenci.html" aria-current="page">
+              Öğrenci Ekranı
+            </a>
+          </li>
+          <li>
+            <a id="nav-report" href="./sinif-ozeti.html">Sınıf Özeti</a>
+          </li>
+        </ul>
+      </nav>
+
+      <span class="mode-badge" id="mode-badge">Örnek Veri Modu</span>
+    </div>
+  </header>
+
+  <main class="container" id="main-content" tabindex="-1">
+    <section class="page-hero" aria-labelledby="page-title">
+      <h1 id="page-title">Öğrenci Ekranı</h1>
+      <p>Konuyu kendi hızında incele, soruları yanıtla ve sonucunu gör.</p>
+    </section>
+
+    <div id="notifications" role="status" aria-live="polite"
+         aria-atomic="true"></div>
+
+    <div id="error-area" role="alert" aria-atomic="true"></div>
+
+    <div id="loading" role="status" aria-live="polite" hidden>
+      <p class="alert alert-info">Ders hazırlanıyor…</p>
+    </div>
+
+    <div id="retry-area" hidden>
+      <div class="actions-row">
+        <button class="btn btn-secondary" id="retry-button" type="button">
+          Tekrar Dene
+        </button>
+      </div>
+    </div>
+
+    <section id="auth-section" class="card auth-card"
+             aria-labelledby="auth-title">
+      <div>
+        <h2 class="section-title" id="auth-title" tabindex="-1">
+          Öğrenci Girişi / Kayıt
+        </h2>
+        <p class="muted">
+          Derse başlamak veya kaldığın yerden devam etmek için bilgilerini gir.
+          İlk kez giriş yapıyorsan kaydın otomatik olarak oluşturulur.
+        </p>
+      </div>
+
+      <form id="auth-form" class="stack" method="post"
+            autocomplete="off" aria-describedby="auth-privacy auth-error">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="student-no-input">Öğrenci Numarası</label>
+            <input class="input" id="student-no-input" name="studentNo"
+                   type="text" inputmode="numeric"
+                   pattern="[0-9]{1,12}" minlength="1" maxlength="12"
+                   placeholder="Örn. 101"
+                   title="Öğrenci numarası 1 ile 12 rakamdan oluşmalıdır."
+                   aria-describedby="student-no-hint"
+                   autocomplete="off" required>
+            <small class="form-hint" id="student-no-hint">
+              Yalnızca rakam kullanarak 1–12 haneli öğrenci numaranı gir.
+            </small>
+          </div>
+
+          <div class="form-field">
+            <label for="student-name-input">Ad Soyad</label>
+            <input class="input" id="student-name-input" name="studentName"
+                   type="text" minlength="2" maxlength="60"
+                   pattern=".*\S.*\S.*"
+                   placeholder="Örn. Örnek Öğrenci 1"
+                   title="Ad soyad 2 ile 60 karakter arasında olmalıdır."
+                   aria-describedby="student-name-hint"
+                   autocomplete="off" required>
+            <small class="form-hint" id="student-name-hint">
+              Adını ve soyadını 2–60 karakter arasında yaz.
+            </small>
+          </div>
+        </div>
+
+        <div id="auth-error" role="alert" aria-atomic="true"></div>
+
+        <div class="actions-row">
+          <button class="btn btn-primary" id="auth-submit" type="submit">
+            Devam Et
+          </button>
+        </div>
+      </form>
+
+      <p class="muted" id="auth-privacy">
+        Öğrenci numaran ve adın yalnızca öğretmeninin sınıf raporunda
+        ilerlemeni takip edebilmesi için kullanılır.
+      </p>
+    </section>
+
+    <section id="lesson-header" aria-labelledby="lesson-title" hidden>
+      <div class="card stack">
+        <div class="card-header">
+          <div>
+            <span id="level-badge" class="badge badge-neutral" hidden></span>
+            <h2 id="lesson-title" tabindex="-1"></h2>
+          </div>
+          <div id="reset-area" hidden>
+            <button class="btn btn-secondary" id="reset-button" type="button">
+              Yeni demo oturumu
+            </button>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <span id="student-chip" class="student-chip"
+                aria-live="polite" aria-atomic="true"></span>
+          <button class="btn btn-secondary" id="switch-student-btn"
+                  type="button">
+            Farklı öğrenciyle giriş yap
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="level-selection" aria-labelledby="selection-title" hidden>
+      <div class="card-header">
+        <div>
+          <h2 class="section-title" id="selection-title" tabindex="-1">
+            Nasıl çalışmak istersin?
+          </h2>
+          <p class="muted">
+            Sana uygun anlatımı seç. Her düzeyde aynı üç soruyu yanıtlayacaksın.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <article class="level-card level-card-basic">
+          <span class="badge badge-basic">Temel</span>
+          <h3>Adım adım öğren</h3>
+          <p>
+            Konuyu somut örneklerle keşfet ve her adımı tek tek incele.
+          </p>
+          <div class="actions-row">
+            <button class="btn btn-primary" type="button" data-level="basic">
+              Temel düzeyde başla
+            </button>
+          </div>
+        </article>
+
+        <article class="level-card level-card-standard">
+          <span class="badge badge-standard">Standart</span>
+          <h3>Konuyu pekiştir</h3>
+          <p>
+            Kısa bir konu anlatımını takip et ve öğrendiklerini uygula.
+          </p>
+          <div class="actions-row">
+            <button class="btn btn-primary" type="button" data-level="standard">
+              Standart düzeyde başla
+            </button>
+          </div>
+        </article>
+
+        <article class="level-card level-card-advanced">
+          <span class="badge badge-advanced">İleri</span>
+          <h3>Yeni durumları keşfet</h3>
+          <p>
+            Günlük yaşamdan bir problem üzerinde düşün ve çıkarımlar yap.
+          </p>
+          <div class="actions-row">
+            <button class="btn btn-primary" type="button" data-level="advanced">
+              İleri düzeyde başla
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="material-section" aria-labelledby="material-title" hidden>
+      <article class="card stack">
+        <div class="material-box stack">
+          <h2 id="material-title" tabindex="-1">Konu Anlatımı</h2>
+          <p id="material-text"></p>
+
+          <figure id="fraction-example" hidden>
+            <svg viewBox="0 0 360 108" width="100%" height="108"
+                 role="img" aria-labelledby="fraction-title fraction-description">
+              <title id="fraction-title">Bir bölü iki artı bir bölü dört</title>
+              <desc id="fraction-description">
+                Bir bütün dört eş parçaya ayrılmıştır. İlk iki parça yarımı,
+                üçüncü parça bir çeyreği gösterir. Toplamda dört parçanın
+                üçü boyalıdır.
+              </desc>
+
+              <rect x="20" y="12" width="80" height="44"
+                    fill="var(--primary)"></rect>
+              <rect x="100" y="12" width="80" height="44"
+                    fill="var(--primary)"></rect>
+              <rect x="180" y="12" width="80" height="44"
+                    fill="var(--level-basic)"></rect>
+              <rect x="260" y="12" width="80" height="44"
+                    fill="var(--surface-muted)"></rect>
+
+              <g fill="none" stroke="var(--text)" stroke-width="2">
+                <rect x="20" y="12" width="320" height="44" rx="3"></rect>
+                <path d="M100 12v44M180 12v44M260 12v44"></path>
+              </g>
+
+              <g font-size="15" font-weight="700" text-anchor="middle">
+                <text x="60" y="40" fill="white">1/4</text>
+                <text x="140" y="40" fill="white">1/4</text>
+                <text x="220" y="40" fill="white">1/4</text>
+                <text x="300" y="40" fill="var(--text)">1/4</text>
+                <text x="180" y="91" font-size="20" fill="var(--text)">
+                  1/2 + 1/4 = 3/4
+                </text>
+              </g>
+            </svg>
+            <figcaption class="muted">
+              Dört eş parçanın üçü boyalıdır.
+            </figcaption>
+          </figure>
+        </div>
+      </article>
+    </section>
+
+    <section id="quiz-section" aria-labelledby="quiz-title" hidden>
+      <div class="card stack">
+        <div class="card-header">
+          <h2 class="section-title" id="quiz-title">Kendini Dene</h2>
+          <span id="progress-text" class="badge badge-neutral"
+                role="status" aria-live="polite" aria-atomic="true">
+            0 / 3 soru yanıtlandı
+          </span>
+        </div>
+
+        <div class="progress-track" id="quiz-progress"
+             role="progressbar" aria-label="Yanıtlanan soru sayısı"
+             aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"
+             aria-valuetext="3 sorudan 0 tanesi yanıtlandı">
+          <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+
+        <p class="muted" id="quiz-instructions">
+          Her soru için bir seçenek işaretle. Göndermeden önce yanıtlarını
+          değiştirebilirsin.
+        </p>
+
+        <form id="quiz-form" class="stack" aria-describedby="quiz-instructions"
+              autocomplete="off" novalidate>
+          <div id="questions"></div>
+
+          <div id="quiz-message" role="alert" aria-atomic="true"></div>
+
+          <div class="actions-row">
+            <button class="btn btn-primary" type="submit" id="submit-button">
+              Yanıtları Gönder
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="result-section" aria-labelledby="result-title" hidden>
+      <div class="card stack">
+        <h2 class="section-title" id="result-title" tabindex="-1">
+          Çalışma Sonucun
+        </h2>
+
+        <div class="score-box" role="status" aria-live="polite"
+             aria-atomic="true">
+          <p class="muted">Doğru yanıt sayın</p>
+          <strong id="result-score"></strong>
+        </div>
+
+        <div id="success-area" hidden>
+          <div class="alert alert-success">
+            <div class="stack">
+              <h3>Harika!</h3>
+              <p>Üç sorunun tamamını doğru yanıtladın.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="review-area" hidden>
+          <div class="alert alert-warning">
+            <div class="stack">
+              <h3>Tekrar göz atabileceğin adım</h3>
+              <p id="review-text"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <a class="btn btn-primary" id="result-report"
+             href="./sinif-ozeti.html">
+            Sınıf Özetinde Gör
+          </a>
+          <button class="btn btn-secondary" id="restart-button" type="button">
+            Yeni Demo Oturumu Başlat
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <noscript>
+      <p class="alert alert-warning">
+        Bu çalışmayı açmak için tarayıcında JavaScript'i etkinleştirmen gerekiyor.
+      </p>
+    </noscript>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p class="muted">Tek Tahta · Farklı Öğrenme</p>
+      <p class="muted">
+        Öğrenci numaran ve adın yalnızca öğretmeninin sınıf içindeki
+        ilerlemeni takip edebilmesi için kullanılır.
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
