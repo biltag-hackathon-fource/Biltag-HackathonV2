@@ -42,7 +42,7 @@
         </ul>
       </nav>
 
-      <span class="mode-badge" id="mode-badge">Örnek Veri Modu</span>
+      <span class="mode-badge" id="mode-badge">Canlı Bağlantı</span>
     </div>
   </header>
 
@@ -68,6 +68,19 @@
         </button>
       </div>
     </div>
+
+    <section id="missing-lesson-section" class="card stack"
+             aria-labelledby="missing-lesson-title" hidden>
+      <h2 class="section-title" id="missing-lesson-title" tabindex="-1">
+        Ders bağlantısı gerekli
+      </h2>
+      <p>Derse katılmak için öğretmeninin paylaştığı bağlantıyı aç.</p>
+      <div class="actions-row">
+        <a class="btn btn-primary" href="./index.html">
+          Öğretmen Tahtasına Git
+        </a>
+      </div>
+    </section>
 
     <section id="auth-section" class="card auth-card"
              aria-labelledby="auth-title">
@@ -207,6 +220,75 @@
       </div>
     </section>
 
+    <section id="audio-toolbar" class="audio-toolbar card stack"
+             aria-labelledby="audio-toolbar-title" hidden>
+      <div class="audio-toolbar-head">
+        <h2 class="section-title" id="audio-toolbar-title">
+          Sesli Okuma
+        </h2>
+        <p class="muted" id="audio-toolbar-description">
+          Dersin tamamını veya istediğin bölümü dinleyebilirsin.
+        </p>
+      </div>
+
+      <div class="audio-controls" role="group"
+           aria-label="Sesli okuma kontrolleri"
+           aria-describedby="audio-toolbar-description">
+        <button class="btn btn-audio" id="speak-all-btn" type="button"
+                aria-controls="material-section quiz-section">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true" focusable="false">
+            <path d="M11 5 6 9H3v6h3l5 4V5Z"></path>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+            <path d="M19 5a10 10 0 0 1 0 14"></path>
+          </svg>
+          Tüm Dersi Dinle
+        </button>
+
+        <button class="btn btn-audio" id="speak-material-btn" type="button"
+                aria-controls="material-section">
+          Anlatımı Dinle
+        </button>
+
+        <button class="btn btn-audio" id="speak-questions-btn" type="button"
+                aria-controls="quiz-section">
+          Soruları Dinle
+        </button>
+
+        <button class="btn btn-secondary" id="speak-pause-btn" type="button">
+          Duraklat
+        </button>
+
+        <button class="btn btn-secondary" id="speak-stop-btn" type="button">
+          Durdur
+        </button>
+      </div>
+
+      <div class="audio-settings" role="group"
+           aria-label="Sesli okuma ayarları">
+        <div class="form-field">
+          <label for="speech-rate">Okuma hızı</label>
+          <select class="input" id="speech-rate" name="speechRate">
+            <option value="0.8">0,8× — Yavaş</option>
+            <option value="1" selected>1× — Normal</option>
+            <option value="1.2">1,2× — Hızlı</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="speech-voice">Türkçe ses</label>
+          <select class="input" id="speech-voice" name="speechVoice">
+            <option value="">Varsayılan Türkçe ses</option>
+          </select>
+        </div>
+      </div>
+
+      <p id="speech-status" class="audio-status" role="status"
+         aria-live="polite" aria-atomic="true"></p>
+    </section>
+
     <section id="material-section" aria-labelledby="material-title" hidden>
       <article class="card stack">
         <div class="material-box stack">
@@ -320,6 +402,21 @@
               <p id="review-text"></p>
             </div>
           </div>
+        </div>
+
+        <div class="actions-row">
+          <button class="btn btn-audio" id="speak-result-btn" type="button"
+                  aria-controls="result-score success-area review-area">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                 stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"
+                 aria-hidden="true" focusable="false">
+              <path d="M11 5 6 9H3v6h3l5 4V5Z"></path>
+              <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+              <path d="M19 5a10 10 0 0 1 0 14"></path>
+            </svg>
+            Sonucu ve Desteği Dinle
+          </button>
         </div>
 
         <div class="actions-row">

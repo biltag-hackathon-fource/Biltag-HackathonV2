@@ -29,7 +29,7 @@
         <a id="summary-link" href="./sinif-ozeti.html">Sınıf Özeti</a>
       </nav>
 
-      <span id="mode-badge" class="mode-badge">Örnek Veri Modu</span>
+      <span id="mode-badge" class="mode-badge">Canlı Bağlantı</span>
     </div>
   </header>
 
@@ -224,6 +224,20 @@
 
           <div class="actions-row">
             <span id="count-basic" class="muted">0 karakter</span>
+            <button
+              id="speak-basic-btn"
+              class="btn btn-sm btn-audio"
+              type="button"
+              data-speak-level="basic"
+              aria-label="Temel düzey anlatımını dinle"
+              aria-controls="level-basic"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5Z"></path>
+                <path d="M15 9a4 4 0 0 1 0 6M18 5a9 9 0 0 1 0 14"></path>
+              </svg>
+              Dinle
+            </button>
           </div>
         </article>
 
@@ -252,6 +266,20 @@
 
           <div class="actions-row">
             <span id="count-standard" class="muted">0 karakter</span>
+            <button
+              id="speak-standard-btn"
+              class="btn btn-sm btn-audio"
+              type="button"
+              data-speak-level="standard"
+              aria-label="Standart düzey anlatımını dinle"
+              aria-controls="level-standard"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5Z"></path>
+                <path d="M15 9a4 4 0 0 1 0 6M18 5a9 9 0 0 1 0 14"></path>
+              </svg>
+              Dinle
+            </button>
           </div>
         </article>
 
@@ -280,6 +308,20 @@
 
           <div class="actions-row">
             <span id="count-advanced" class="muted">0 karakter</span>
+            <button
+              id="speak-advanced-btn"
+              class="btn btn-sm btn-audio"
+              type="button"
+              data-speak-level="advanced"
+              aria-label="İleri düzey anlatımını dinle"
+              aria-controls="level-advanced"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5Z"></path>
+                <path d="M15 9a4 4 0 0 1 0 6M18 5a9 9 0 0 1 0 14"></path>
+              </svg>
+              Dinle
+            </button>
           </div>
         </article>
       </div>
@@ -405,18 +447,5 @@
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-
-  <script type="module">
-    if (
-      'serviceWorker' in navigator &&
-      (location.protocol === 'http:' || location.protocol === 'https:')
-    ) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch((error) => {
-          console.warn('Servis çalışanı kaydedilemedi.', error);
-        });
-      });
-    }
-  </script>
 </body>
 </html>
