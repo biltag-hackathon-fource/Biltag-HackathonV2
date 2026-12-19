@@ -245,6 +245,19 @@ test('yarım yazılan kesir eksik olarak işaretlenir', async () => {
   assert.deepEqual(await readBoard(image), { text: '1 / 2 + 1/4 = ?', needsReview: false })
 })
 
+test('toplam bir bütünü aşarsa modele ayrı miktarlarla anlatması söylenir', async () => {
+  for (const [board, expected] of [
+    ['4/5 + 1/2 = ?', true],
+    ['1/2 + 1/2 = ?', false],
+    ['1/2 + 1/4 = ?', false]
+  ]) {
+    const fetchMock = useModel(reply(modelLevels))
+    await generateLevels(board)
+    assert.equal(sentBody(fetchMock).messages.at(-1).content.includes('1 bütünden büyük'), expected, board)
+    mock.restoreAll()
+  }
+})
+
 test('anahtar yoksa dışarıya istek gitmez', async () => {
   const fetchMock = useModel(reply(modelLevels))
   delete process.env.GEMINI_API_KEY
