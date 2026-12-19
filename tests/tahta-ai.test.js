@@ -159,3 +159,21 @@ test('bozuk parantezli veya işaretli okuma çökmez', async () => {
   for (const text of ['(1/2 1/4) = 3/4\n1/2 + 1/4', '1/2 + 1/4 = (', ')( 1/2 + 1/4 = () 3/4', '3/4 + + = 1/2\n1/2 + 1/4'])
     assert.equal((await generateLevels(text)).source, 'sample', text)
 })
+
+test('iki nokta bölme olarak hesaplanır', async () => {
+  for (const statement of ['1/2 : 2 = 1/4', '6:3 = 2', '(1 + 2) : 3 = 1', '1/2 = (2 : 2)/(4 : 2)'])
+    assert.equal(hasConsistentMath(statement), true, statement)
+  for (const statement of ['1/2 : 2 = 1/2', '6 : 2 = 2', '6:3 = 3'])
+    assert.equal(hasConsistentMath(statement), false, statement)
+  assert.equal((await generateLevels('1/2 + 1/4 = 3/4\n6 : 3 = 2')).source, 'sample')
+  await assert.rejects(generateLevels('1/2 + 1/4 = 3/4\n6 : 2 = 2'), { code: 'wrong_result' })
+})
+
+test('başlık ve saatteki iki nokta bölme sayılmaz', async () => {
+  for (const text of [
+    'Adım 1: 1/2 + 1/4 = 3/4',
+    'Toplama : 1/2 + 1/4 = 3/4',
+    'Soru 1:1/2 + 1/4',
+    'Saat 09:00 – 12:00\n1/2 + 1/4 = 3/4'
+  ]) assert.equal((await generateLevels(text)).source, 'sample', text)
+})

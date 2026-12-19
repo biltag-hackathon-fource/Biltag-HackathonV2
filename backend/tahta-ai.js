@@ -17,6 +17,7 @@ const TOKEN = new RegExp(
   ].join('|'),
   'gu'
 )
+const DIVISION_COLON = /(?<=[\d)]):(?=[\d(])|(?<=[\d)][ \t]+):(?=[ \t]+[\d(])/g
 const BREAK = ''
 const SYMBOLS = { '−': '-', '–': '-', '·': '×', x: '×', X: '×', '/': '÷' }
 const PRECEDENCE = { '+': 1, '-': 1, '×': 2, '*': 2, '÷': 2 }
@@ -138,8 +139,8 @@ function evaluate(tokens) {
   return values[0]
 }
 
-function parseEquations(runs) {
-  return runs
+function parseEquations(text) {
+  return parseRuns(text.replace(DIVISION_COLON, '÷'))
     .map(run => splitBy(run, token => token === '=').filter(side => side.length > 0))
     .filter(sides => sides.length > 1)
     .map(sides => sides.map(tokens => ({ tokens, value: evaluate(tokens) })))
@@ -171,13 +172,13 @@ export function parseOperation(text) {
 }
 
 function assertBoardResults(text) {
-  const equations = parseEquations(parseRuns(text)).map(sides => sides.filter(({ value }) => value))
+  const equations = parseEquations(text).map(sides => sides.filter(({ value }) => value))
   if (!equations.every(isConsistent)) throw new TahtaAiError('wrong_result')
 }
 
 function isValidLevel(text, { terms, value }) {
   const runs = parseRuns(text)
-  const equations = parseEquations(runs)
+  const equations = parseEquations(text)
   const mentioned = runs.flat().filter(isNumber).map(parseNumber)
   return (
     equations.every(sides => sides.every(side => side.value) && isConsistent(sides)) &&
