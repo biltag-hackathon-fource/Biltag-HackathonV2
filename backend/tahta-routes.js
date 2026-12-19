@@ -2,7 +2,7 @@
 // 14 uç noktanın yönlendirmesi. Yalnızca Node yerleşik modülleri kullanılır.
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import * as defaultAi from './tahta-ai.js'
-import { TahtaAiError } from './tahta-ai.js'
+import { TahtaAiError, areLevelsValid, assertBoardResults, parseOperation } from './tahta-ai.js'
 import { MAX_IMAGE_BYTES, TahtaImageError, decodeBase64Image, validateImage } from './tahta-image.js'
 import {
   TahtaDataError,
@@ -47,7 +47,9 @@ const ERRORS = {
   mime_mismatch: [415, 'Görselin türü bildirilen türle uyuşmuyor.'],
   unsupported_media_type: [415, 'İçerik türü desteklenmiyor.'],
   no_fraction_sum: [422, 'Metinde kesir toplamı bulunamadı.'],
-  conflicting_sums: [422, 'Metindeki toplamlar birbiriyle çelişiyor.']
+  conflicting_sums: [422, 'Metindeki toplamlar birbiriyle çelişiyor.'],
+  wrong_result: [422, 'Tahtadaki sonuç hatalı görünüyor, metni kontrol edin.'],
+  invalid_levels: [422, 'Anlatımlar matematik denetiminden geçmedi.']
 }
 
 class ApiError extends Error {
@@ -164,6 +166,20 @@ async function readJson(req, { limit = JSON_LIMIT, optional = false } = {}) {
   return parsed
 }
 
+// Tahta metnini generateLevels ile aynı sırayla denetler: no_fraction_sum,
+// conflicting_sums ve wrong_result aynı koşullarda döner.
+function checkBoardText(text) {
+  let operation
+  try {
+    operation = parseOperation(text)
+  } catch (error) {
+    if (error.code === 'conflicting_sums') assertBoardResults(text)
+    throw error
+  }
+  assertBoardResults(text)
+  return operation
+}
+
 function mediaType(req) {
   const header = req.headers['content-type']
   return typeof header === 'string' ? header.split(';', 1)[0].trim().toLowerCase() : ''
@@ -242,12 +258,18 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       const ownerSession = teacher(req)
       const body = await readJson(req)
       if (typeof body.text !== 'string' || body.text.trim() === '') fail('invalid_lesson')
+      // Kaynak etiketi istemciden alınmaz: "sample" yalnızca gerçek hazır örnekte görünür.
       let { levels } = body
-      let source = typeof body.source === 'string' ? body.source : null
+      let source
       if (levels === undefined) {
         const generated = await generateLevels(body.text)
         levels = generated.levels
         source = generated.source ?? null
+      } else {
+        // İstemcinin gönderdiği anlatımlar da tahta metni ve matematik denetiminden geçer.
+        const operation = checkBoardText(body.text)
+        if (!areLevelsValid(levels, operation)) fail('invalid_levels')
+        source = 'teacher'
       }
       const created = createLesson(db, { ownerSession, text: body.text, levels, source })
       ok(res, { id: created.id, text: body.text, levels: created.levels, source: created.source, status: 'draft' }, 201)
