@@ -195,7 +195,7 @@ function useModel(...replies) {
     return next.clone()
   })
 }
-const sentBody = fetchMock => JSON.parse(fetchMock.mock.calls[0].arguments[1].body)
+const sentBody = (fetchMock, call = 0) => JSON.parse(fetchMock.mock.calls[call].arguments[1].body)
 
 beforeEach(() => {
   delete process.env.GEMINI_API_KEY
@@ -210,7 +210,7 @@ test('okuma görseli modele gönderir ve satırları birleştirir', async () => 
     needsReview: false
   })
   const body = sentBody(fetchMock)
-  assert.equal(body.model, 'gemini-helium')
+  assert.equal(body.model, 'gemini-3.5-flash-lite')
   assert.equal(
     body.messages.at(-1).content.at(-1).image_url.url,
     `data:image/png;base64,${image.bytes.toString('base64')}`
@@ -238,10 +238,18 @@ test('anahtar yoksa dışarıya istek gitmez', async () => {
   assert.equal(fetchMock.mock.callCount(), 0)
 })
 
-test('kota dolarsa tekrar denenmeden hazır örneğe düşülür', async () => {
-  const fetchMock = useModel(new Response('', { status: 429 }))
-  assert.equal((await generateLevels(sample.text)).source, 'sample')
-  assert.equal(fetchMock.mock.callCount(), 1)
+test('bir modelin kotası dolarsa diğer modele geçilir', async () => {
+  const quota = new Response('', { status: 429 })
+  const writing = useModel(quota, reply(modelLevels))
+  assert.equal((await generateLevels(sample.text)).source, 'model')
+  assert.deepEqual(
+    [sentBody(writing).model, sentBody(writing, 1).model],
+    ['gemini-helium', 'gemini-3.5-flash-lite']
+  )
+  mock.restoreAll()
+  const reading = useModel(quota, reply({ lines: ['1/2 + 1/4 = ?'] }))
+  assert.deepEqual(await readBoard(image), { text: '1/2 + 1/4 = ?', needsReview: false })
+  assert.equal(sentBody(reading, 1).model, 'gemini-helium')
 })
 
 test('okuma sırasında servis kesilirse elle girişe düşülür', async () => {
@@ -269,10 +277,10 @@ test('anlatımlar doğrulanamazsa hazır örneğe düşülür', async () => {
   assert.equal(fetchMock.mock.callCount(), 2)
 })
 
-test('üretim sırasında servis kesilirse tekrar denenmeden hazır örneğe düşülür', async () => {
+test('iki model de cevap vermezse hazır örneğe düşülür', async () => {
   const fetchMock = useModel(new TypeError('fetch failed'))
   assert.equal((await generateLevels(sample.text)).source, 'sample')
-  assert.equal(fetchMock.mock.callCount(), 1)
+  assert.equal(fetchMock.mock.callCount(), 2)
 })
 
 test('konu dışı veya hatalı metin modele gönderilmez', async () => {
