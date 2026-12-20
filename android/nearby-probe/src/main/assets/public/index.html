@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'unsafe-inline'">
+  <title>Tek Tahta • Nearby</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:0;background:#f8f6f0;color:#163f34;font:16px/1.5 system-ui,sans-serif}
+    main {max-width:520px;margin:auto;padding:24px 18px}
+    header {display:flex;align-items:center;justify-content:space-between;font-weight:700}
+    small {background:#ffde92;border-radius:24px;padding:5px 12px}
+    h1 {line-height:1.18;font-size:28px;margin:26px 0 10px}
+    p {margin:8px 0 16px}
+    section {background:white;border:1px solid #d8dfd8;border-radius:20px;padding:18px;margin-top:18px}
+    strong, label {display:block;font-weight:700}
+    input,button {font:inherit;border-radius:12px;width:100%;padding:13px;margin-top:10px}
+    button {background:#175642;color:white;font-weight:700;border:1px solid #175642}
+    input {border:1px solid #7b988d}
+    #cancel,#reset {background:white;color:#175642}
+    #details {font-variant-numeric:tabular-nums;font-size:14px;overflow-wrap:anywhere}
+    #status {border-left:4px solid #deae46;padding-left:14px;font-weight:600;margin:18px 0}
+    #status[data-state=error] {color:#992f1f;border-color:currentColor}
+    #status[data-state=done] {border-color:#258264}
+    #lesson {border-radius:16px;padding:18px;color:white;background:#173e34}
+    button:disabled {opacity:.55}
+  </style>
+  <script type="module" src="./probe.js"></script>
+</head>
+<body><main>
+  <header>Tek Tahta <small>Nearby denemesi</small></header>
+  <h1>İki telefon, tek ders</h1>
+  <p>Uçak modunu açın. Bluetooth ve Wi-Fi’yi tekrar açın. Ağa bağlanmayın, erişim noktası kapalı kalsın.</p>
+  <div role="status" id="status">Hazırlanıyor…</div>
+  <p id="details" hidden></p>
+  <div id="roles" hidden>
+    <section>
+      <strong>Öğretmen</strong>
+      <p>2/4 + 5/7 · Standart düzey</p>
+      <label for="key">Deneme için ders şifresi</label>
+      <input id="key" autocomplete="off" type="password" maxlength="32" placeholder="4–32 karakter">
+      <button id="send">Dersi gönder</button>
+    </section>
+    <section>
+      <strong>Öğrenci</strong>
+      <button id="receive">Dersi bul</button>
+    </section>
+  </div>
+  <button id="cancel" hidden>İptal et</button>
+  <form id="unlock" hidden>
+    <label for="pass">Öğretmenin belirlediği ders şifresi</label>
+    <input id="pass" autocomplete="off" type="password" maxlength="32" required>
+    <button id="open" type="submit">Dersi aç</button>
+  </form>
+  <p id="lesson" hidden></p>
+  <button id="reset" hidden>Yeni deneme</button>
+</main></body>
+</html>
