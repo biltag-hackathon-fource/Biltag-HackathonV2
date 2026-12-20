@@ -1,8 +1,3 @@
-import { readFileSync } from 'node:fs'
-
-const { levels: SAMPLE_LEVELS } = JSON.parse(
-  readFileSync(new URL('../docs/tek-tahta.json', import.meta.url), 'utf8')
-)
 const LEVELS = ['basic', 'standard', 'advanced']
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
@@ -266,23 +261,56 @@ function formatFraction([numerator, denominator]) {
   return denominator === 1 ? `${numerator}` : `${numerator}/${denominator}`
 }
 
-function solutionSteps({ terms, value }) {
+function solve({ terms, value }) {
   const common = terms.reduce((lcm, [, d]) => (lcm * d) / greatestCommonDivisor(lcm, d), 1)
-  const expanded = terms.map(([n, d]) => [(n * common) / d, common])
-  const raw = [expanded.reduce((sum, [n]) => sum + n, 0), common]
+  const parts = terms.map(([n, d]) => (n * common) / d)
+  const total = parts.reduce((sum, n) => sum + n, 0)
   const expansions = terms.flatMap((term, index) =>
-    term[1] === common ? [] : [`${formatFraction(term)} = ${formatFraction(expanded[index])}`]
+    term[1] === common ? [] : [`${formatFraction(term)} = ${parts[index]}/${common}`]
   )
-  const results = [...new Set([formatFraction(raw), formatFraction(value)])]
-  return [...new Set(expansions), [expanded.map(formatFraction).join(' + '), ...results].join(' = ')]
+  const results = [...new Set([`${total}/${common}`, formatFraction(value)])]
+  return {
+    common,
+    parts,
+    total,
+    results,
+    expansions: [...new Set(expansions)],
+    addition: [parts.map(n => `${n}/${common}`).join(' + '), ...results].join(' = ')
+  }
+}
+
+function writeFromTemplate(operation) {
+  const { terms, value } = operation
+  const { common, parts, total, results, expansions, addition } = solve(operation)
+  const [n, d] = value
+  const fractions = terms.map(formatFraction)
+  const sum = fractions.join(' + ')
+  const result = formatFraction(value)
+  const list = items => new Intl.ListFormat('tr').format(items)
+  const whole = n > d ? 'Aynı büyüklükte birden fazla bütün al ve her birini' : 'Bir bütünü'
+  const expand = expansions.length
+    ? `Ortak payda ${common} olur. Genişlet: ${list(expansions)}.`
+    : 'Paydalar zaten eşit.'
+  const compare =
+    n === d
+      ? 'Kovada tam 1 litre su olur.'
+      : n < d
+        ? `Kovada ${result} litre su olur. 1 litreye tamamlamak için 1 - ${result} = ${formatFraction([d - n, d])} litre daha gerekir.`
+        : `Kovada ${result} litre su olur. Bu, 1 litreden ${result} - 1 = ${formatFraction([n - d, d])} litre fazladır.`
+  return {
+    basic: `${whole} ${common} eş parçaya böl. ${fractions.map((f, i) => `${f} için ${parts[i]} parça`).join(', ')} al. Toplam ${total} parça olur. ${sum} = ${results.join(' = ')}.`,
+    standard: `${expand} Payları topla${results.length > 1 ? ' ve sonucu sadeleştir' : ''}: ${addition}.`,
+    advanced: `Kaplarda sırasıyla ${list(fractions.map(f => `${f} litre`))} su var. Hepsi boş bir kovaya dökülürse kovada kaç litre su olur? ${expansions.length ? `${sum} = ` : ''}${addition}. ${compare}`
+  }
 }
 
 function describeBoard(text, operation) {
   const { terms, value } = operation
+  const { expansions, addition } = solve(operation)
   return [
     `Tahta:\n${text}`,
     `İşlem: ${terms.map(formatFraction).join(' + ')} = ${formatFraction(value)}`,
-    `Çözüm adımları:\n${solutionSteps(operation).join('\n')}`,
+    `Çözüm adımları:\n${[...expansions, addition].join('\n')}`,
     ...(value[0] > value[1] ? [ABOVE_ONE_NOTE] : [])
   ].join('\n\n')
 }
@@ -394,8 +422,8 @@ export async function generateLevels(boardText) {
     try {
       return { levels: await generateWithModel(text, operation), source: 'model' }
     } catch (error) {
-      console.warn(`Hazır örneğe dönüldü: ${error.message}`)
+      console.warn(`Hazır kalıba dönüldü: ${error.message}`)
     }
   }
-  return { levels: { ...SAMPLE_LEVELS }, source: 'sample' }
+  return { levels: writeFromTemplate(operation), source: 'template' }
 }

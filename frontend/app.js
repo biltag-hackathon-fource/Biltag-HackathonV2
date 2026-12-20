@@ -29,7 +29,8 @@ const SOURCES = {
   teacher: 'Öğretmen düzenledi',
   text: 'Öğretmen metni',
   image: 'Tahta fotoğrafı',
-  sample: 'Hazır örnek'
+  sample: 'Hazır örnek',
+  template: 'Hazır kalıp'
 };
 
 const ERROR_MESSAGES = {
@@ -936,7 +937,9 @@ async function generateLevels() {
   setMessage(
     'status-alert',
     hasAllLevels()
-      ? 'Üç düzey oluşturuldu ve taslak kaydedildi. Anlatımları kontrol edip dersi yayımlayabilirsiniz.'
+      ? source === 'template'
+        ? 'Yapay zekâ anlatım üretemedi. Üç düzey, tahtadaki işleme göre hazır kalıpla yazıldı ve taslak kaydedildi. Kontrol edip yayımlayabilirsiniz.'
+        : 'Üç düzey oluşturuldu ve taslak kaydedildi. Anlatımları kontrol edip dersi yayımlayabilirsiniz.'
       : 'Taslak kaydedildi. Yayımlamadan önce eksik düzeyleri tamamlayın.'
   );
 
@@ -1192,7 +1195,7 @@ for (const level of LEVELS) {
     stopSpeech();
     clearMessages();
     levelsTouched = true;
-    if (source === 'model') {
+    if (source === 'model' || source === 'template') {
       source = 'teacher';
     }
     refresh();

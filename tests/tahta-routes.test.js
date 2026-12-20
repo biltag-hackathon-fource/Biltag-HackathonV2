@@ -840,7 +840,7 @@ describe('Ders oluşturmada matematik denetimi ve kaynak etiketi', () => {
       method: 'POST', cookie, body: { text: sample.text, source: 'teacher' }
     })
     assert.equal(res.status, 201)
-    assert.equal(res.json.source, 'sample')
+    assert.equal(res.json.source, 'template')
   })
 
   it('öğrenci numarası sayı olarak gelse de deneme açılır ve teslim edilir', async () => {
@@ -918,7 +918,7 @@ describe('PATCH /api/lessons/:id matematik denetimi ve kaynak etiketi', () => {
     const badLevels = [
       { basic: 'Bir bütünü dört parçaya böl. 1/2 + 1/4 = 2/6.' },
       { standard: 'Konuyla ilgisiz bir anlatım.' },
-      { advanced: sample.levels.basic }
+      { advanced: created.json.levels.basic }
     ]
 
     for (const levels of badLevels) {
@@ -946,7 +946,7 @@ describe('PATCH /api/lessons/:id matematik denetimi ve kaynak etiketi', () => {
       body: { text: sample.text }
     })
     assert.equal(created.status, 201)
-    assert.equal(created.json.source, 'sample')
+    assert.equal(created.json.source, 'template')
     const lessonId = created.json.id
 
     const textOnly = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
@@ -956,7 +956,7 @@ describe('PATCH /api/lessons/:id matematik denetimi ve kaynak etiketi', () => {
     })
     assert.equal(textOnly.status, 200)
     assert.equal(textOnly.json.text, 'Yeni başlık: 1/2 + 1/4 = 3/4')
-    assert.equal(textOnly.json.source, 'sample')
+    assert.equal(textOnly.json.source, 'template')
 
     const levelsUpdate = await request(ctx.baseUrl, `/api/lessons/${lessonId}`, {
       method: 'PATCH',
