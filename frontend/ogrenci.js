@@ -20,6 +20,8 @@ import {
   removeOfflinePacket
 } from './packet.js';
 
+import { startPractice } from './practice.js';
+
 import {
   createSpeechController,
   isSpeechSupported
@@ -1565,4 +1567,24 @@ if (
 }
 
 initializeSpeech();
-void initialize();
+
+if (new URLSearchParams(window.location.search).get('mod') === 'bireysel') {
+  document.title = 'Kendim Çalış | Tek Tahta';
+  byId('page-title').textContent = 'Kendim Çalış';
+  byId('student-intro').textContent = 'Kesirleri kendi hızında öğren. Anlatım bu cihazda hazırlanır.';
+  document.querySelector('.practice-link').hidden = true;
+  ui.mode.textContent = 'İnternetsiz çalışma';
+  ui.speakAll.hidden = true;
+  ui.speakQuestions.hidden = true;
+  ui.speakMaterial.setAttribute('aria-controls', 'practice-result');
+  byId('audio-toolbar-description').textContent = 'Seçtiğin anlatımı Türkçe dinleyebilirsin.';
+
+  startPractice(material => {
+    if (offlinePacket) speech.stop();
+    offlinePacket = material;
+    ui.audioToolbar.hidden = !material;
+    updateSpeechState(speech.getState());
+  });
+} else {
+  void initialize();
+}

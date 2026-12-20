@@ -17,6 +17,7 @@ import {
 } from './api.js';
 
 import { createSpeechController } from './speech.js';
+import { createPractice } from './fractions.js';
 import {
   LEVEL_PREFIX,
   PacketError,
@@ -137,6 +138,7 @@ const rotateImageButton = $('rotate-image-btn');
 const clearImageButton = $('clear-image-btn');
 const sampleButton = $('load-demo-btn');
 const generateButton = $('generate-btn');
+const generateLocalButton = $('generate-local-btn');
 const publishButton = $('publish-btn');
 const reviewWarning = $('review-warning');
 const sampleWarning = $('sample-warning');
@@ -164,6 +166,7 @@ let broadcasting = false;
 
 let lessons = [];
 let lesson = null;
+let localLessonId = null;
 let source = 'text';
 let needsReview = false;
 let levelsTouched = false;
@@ -468,6 +471,7 @@ function updateControls() {
   clearImageButton.disabled = busy || (!sourceImageFile && !selectedImage && !imageProcessing);
   sampleButton.disabled = busy;
   generateButton.disabled = busy || !hasText;
+  generateLocalButton.disabled = busy || !hasText;
   publishButton.disabled = busy || !hasText || !hasAllLevels() || published;
 
   uploadZone.setAttribute('aria-disabled', String(busy));
@@ -931,6 +935,7 @@ function startNewLesson() {
   clearMessages();
 
   lesson = null;
+  localLessonId = null;
   source = 'text';
   needsReview = false;
   levelsTouched = false;
@@ -973,6 +978,7 @@ async function extractImage() {
   const result = await extractBoardTextFromImage(selectedImage);
 
   lesson = null;
+  localLessonId = null;
   boardText.value = result.text ?? '';
   writeLevels();
 
@@ -1006,6 +1012,30 @@ async function loadSample() {
   await refreshLessonList();
 }
 
+function generateOnDevice() {
+  let prepared;
+  try {
+    prepared = createPractice(boardText.value);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    setMessage('error-alert', error.message);
+    boardText.setAttribute('aria-invalid', 'true');
+    requestFocus(boardText);
+    return;
+  }
+
+  // Sunucudaki bir taslağı değiştirmeden yeni bir yerel çalışma başlat.
+  lesson = null;
+  localLessonId = null;
+  renderLessons(NEW_LESSON);
+  writeLevels(prepared.levels);
+  source = 'template';
+  needsReview = false;
+  levelsTouched = true;
+  setMessage('status-alert', 'Üç düzey cihazda hazırlandı. Sunucuya kaydedilmedi. Anlatımları düzenleyip çevrimdışı paylaşabilirsiniz.');
+  requestFocus(fields.basic);
+}
+
 async function generateLevels() {
   const text = boardText.value.trim();
 
@@ -1013,6 +1043,7 @@ async function generateLevels() {
     throw new ApiError('empty_board');
   }
 
+  if (navigator.onLine === false) return generateOnDevice();
   const data = await generateLevelsFromText(text);
 
   fillLesson(data, { keepImage: true });
@@ -1177,7 +1208,11 @@ async function copyLink(level) {
 }
 
 async function buildLevelPacketToken(level, passcode) {
-  const lessonId = lesson?.id || 'yerel-ders';
+  // Aynı dersin üç paketi ortak kimlik taşır. Yeni ders eski paketin üzerine yazılmaz.
+  if (!lesson?.id && !localLessonId) {
+    localLessonId = 'yerel-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+  }
+  const lessonId = lesson?.id || localLessonId;
   const rawTitle = lesson?.title || boardText.value.trim().split(/\r?\n/)[0] || 'Çevrimdışı Ders';
   const title = String(rawTitle).trim().slice(0, 80) || 'Çevrimdışı Ders';
 
@@ -1372,6 +1407,10 @@ sampleButton.addEventListener('click', () => {
   void runAction(loadSample, 'sample');
 });
 
+generateLocalButton.addEventListener('click', () => {
+  void runAction(generateOnDevice, 'generate');
+});
+
 generateButton.addEventListener('click', () => {
   void runAction(generateLevels, 'generate');
 });
@@ -1460,7 +1499,7 @@ async function registerServiceWorker() {
 }
 
 function updateModeBadge() {
-  if (isNativeMobile() && !getApiBaseUrl()) {
+  if (navigator.onLine === false || (isNativeMobile() && !getApiBaseUrl())) {
     $('mode-badge').textContent = 'Çevrimdışı Hazır';
     return;
   }
@@ -1479,10 +1518,10 @@ async function initialize() {
   renderSubjects();
   startNewLesson();
 
-  if (isNativeMobile() && !getApiBaseUrl()) {
+  if (navigator.onLine === false || (isNativeMobile() && !getApiBaseUrl())) {
     setMessage(
       'status-alert',
-      'Çevrimdışı mod hazır: üç düzeyi doldurup "Sınıfa Çevrimdışı Yayınla" düğmesiyle öğrencilere paylaşabilirsiniz.'
+      'İnternetsiz çalışabilirsiniz. Kesir toplama işlemini yazın ve “Cihazda Oluştur”u seçin.'
     );
     return;
   }

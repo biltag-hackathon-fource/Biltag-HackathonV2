@@ -1,3 +1,8 @@
+import {
+  addFractions, formatFraction, fraction, isDecimal, normalizeMath,
+  parseNumber, solve, writeFromTemplate
+} from '../frontend/fractions.js'
+
 const LEVELS = ['basic', 'standard', 'advanced']
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
@@ -59,7 +64,7 @@ const BREAK = ''
 const SYMBOLS = { '−': '-', '–': '-', '·': '×', x: '×', X: '×', '/': '÷' }
 const PRECEDENCE = { '+': 1, '-': 1, '×': 2, '*': 2, '÷': 2 }
 const OPERATIONS = {
-  '+': ([a, b], [c, d]) => fraction(a * d + c * b, b * d),
+  '+': addFractions,
   '-': ([a, b], [c, d]) => fraction(a * d - c * b, b * d),
   '×': ([a, b], [c, d]) => fraction(a * c, b * d),
   '*': ([a, b], [c, d]) => fraction(a * c, b * d),
@@ -76,27 +81,9 @@ export class TahtaAiError extends Error {
 
 const isNumber = token => /^\d/.test(token)
 const isFraction = token => isNumber(token) && token.includes('/')
-const isDecimal = token => /[.,]/.test(token)
 const isDash = token => token === '-' || token === '*'
 const isDefined = ([, denominator]) => denominator !== 0
 const equal = (left, right) => isDefined(left) && left[0] === right[0] && left[1] === right[1]
-
-function fraction(numerator, denominator) {
-  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator) || denominator === 0)
-    return [0, 0]
-  let [divisor, rest] = [Math.abs(denominator), Math.abs(numerator)]
-  while (rest) [divisor, rest] = [rest, divisor % rest]
-  if (denominator < 0) divisor = -divisor
-  return [numerator / divisor, denominator / divisor]
-}
-
-function parseNumber(token) {
-  const digits = token.match(/\d+/g)
-  if (isDecimal(token)) return [Number(digits.join('')), 10 ** digits[1].length]
-  if (digits.length === 1) return [Number(digits[0]), 1]
-  const [whole, numerator, denominator] = [0, ...digits.map(Number)].slice(-3)
-  return [whole * denominator + numerator, denominator]
-}
 
 function splitBy(tokens, isSeparator) {
   const groups = [[]]
@@ -238,70 +225,10 @@ export function areLevelsValid(levels, operation) {
   )
 }
 
-function normalizeMath(text) {
-  return text
-    .replace(/(?:\\[dt]?f|\f)rac\{(\d+)\}\{(\d+)\}/g, '$1/$2')
-    .replaceAll('$', '')
-    .replace(/(\d?)([¼-¾⅐-⅞])/g, (_, whole, symbol) =>
-      `${whole && `${whole} `}${symbol.normalize('NFKC').replace('⁄', '/')}`
-    )
-}
-
 function markMissingParts(text) {
   return text
     .replace(/\/(?:[ \t]*[?_•●…]+)?(?=[ \t]*(?:[+\-=]|$))/gm, `/${UNREADABLE}`)
     .replace(/(^|[+\-=])([ \t]*)[?_•●…]*[ \t]*\/(?=[ \t]*\d)/gm, `$1$2${UNREADABLE}/`)
-}
-
-function greatestCommonDivisor(a, b) {
-  return b === 0 ? a : greatestCommonDivisor(b, a % b)
-}
-
-function formatFraction([numerator, denominator]) {
-  return denominator === 1 ? `${numerator}` : `${numerator}/${denominator}`
-}
-
-function solve({ terms, value }) {
-  const common = terms.reduce((lcm, [, d]) => (lcm * d) / greatestCommonDivisor(lcm, d), 1)
-  const parts = terms.map(([n, d]) => (n * common) / d)
-  const total = parts.reduce((sum, n) => sum + n, 0)
-  const expansions = terms.flatMap((term, index) =>
-    term[1] === common ? [] : [`${formatFraction(term)} = ${parts[index]}/${common}`]
-  )
-  const results = [...new Set([`${total}/${common}`, formatFraction(value)])]
-  return {
-    common,
-    parts,
-    total,
-    results,
-    expansions: [...new Set(expansions)],
-    addition: [parts.map(n => `${n}/${common}`).join(' + '), ...results].join(' = ')
-  }
-}
-
-function writeFromTemplate(operation) {
-  const { terms, value } = operation
-  const { common, parts, total, results, expansions, addition } = solve(operation)
-  const [n, d] = value
-  const fractions = terms.map(formatFraction)
-  const sum = fractions.join(' + ')
-  const result = formatFraction(value)
-  const list = items => new Intl.ListFormat('tr').format(items)
-  const whole = n > d ? 'Aynı büyüklükte birden fazla bütün al ve her birini' : 'Bir bütünü'
-  const expand = expansions.length
-    ? `Ortak payda ${common} olur. Genişlet: ${list(expansions)}.`
-    : 'Paydalar zaten eşit.'
-  const compare =
-    n === d
-      ? 'Kovada tam 1 litre su olur.'
-      : n < d
-        ? `Kovada ${result} litre su olur. 1 litreye tamamlamak için 1 - ${result} = ${formatFraction([d - n, d])} litre daha gerekir.`
-        : `Kovada ${result} litre su olur. Bu, 1 litreden ${result} - 1 = ${formatFraction([n - d, d])} litre fazladır.`
-  return {
-    basic: `${whole} ${common} eş parçaya böl. ${fractions.map((f, i) => `${f} için ${parts[i]} parça`).join(', ')} al. Toplam ${total} parça olur. ${sum} = ${results.join(' = ')}.`,
-    standard: `${expand} Payları topla${results.length > 1 ? ' ve sonucu sadeleştir' : ''}: ${addition}.`,
-    advanced: `Kaplarda sırasıyla ${list(fractions.map(f => `${f} litre`))} su var. Hepsi boş bir kovaya dökülürse kovada kaç litre su olur? ${expansions.length ? `${sum} = ` : ''}${addition}. ${compare}`
-  }
 }
 
 function describeBoard(text, operation) {
