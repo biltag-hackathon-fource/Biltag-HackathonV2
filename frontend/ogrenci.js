@@ -598,7 +598,7 @@ function showMissingLesson() {
   student = null;
   pendingLevel = null;
 
-  ui.mode.textContent = getApiBaseUrl() ? 'Canlı Bağlantı' : 'Çevrimdışı Hazır';
+  ui.mode.textContent = isNativeMobile() && !getApiBaseUrl() ? 'Çevrimdışı Hazır' : 'Canlı Bağlantı';
   ui.notifications.replaceChildren();
   ui.errors.replaceChildren();
   ui.loading.hidden = true;
