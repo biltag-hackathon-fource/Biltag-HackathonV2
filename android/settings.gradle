@@ -1,3 +1,7 @@
 include ':app'
 
 apply from: 'capacitor.settings.gradle'
+
+if (providers.gradleProperty('nearbyProbe').isPresent()) {
+    include ':nearby-probe'
+}

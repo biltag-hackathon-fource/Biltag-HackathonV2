@@ -4,6 +4,7 @@ import {
   extractBoardTextFromImage,
   seedSampleLesson,
   generateLevelsFromText,
+  checkHealth,
   listLessons,
   getLesson,
   createLesson,
@@ -17,7 +18,9 @@ import {
 } from './api.js';
 
 import { createSpeechController } from './speech.js';
-import { createPractice } from './fractions.js';
+import { createPractice, findExpression, findExpressions } from './fractions.js';
+import { setupNearbyTeacher } from './nearby.js';
+import { setupResultInbox } from './inbox.js';
 import {
   LEVEL_PREFIX,
   PacketError,
@@ -198,6 +201,8 @@ function setMessage(id, message = '') {
 function clearMessages() {
   setMessage('status-alert');
   setMessage('error-alert');
+  setMessage('board-feedback');
+  show($('operation-picker'), false);
   boardText.removeAttribute('aria-invalid');
 }
 
@@ -237,6 +242,8 @@ function showError(error) {
   setMessage('error-alert', errorMessage(error));
 
   if (BOARD_ERRORS.has(code)) {
+    // Üstteki uyarı, metin kutusuna odaklanınca görünmez kalıyordu; mesajı kutunun yanında da göster.
+    setMessage('board-feedback', errorMessage(error));
     boardText.setAttribute('aria-invalid', 'true');
     requestFocus(boardText);
     return;
@@ -1012,10 +1019,16 @@ async function loadSample() {
   await refreshLessonList();
 }
 
-function generateOnDevice() {
+const OFFLINE_FALLBACK_CODES = new Set([
+  'network_error',
+  'server_not_configured',
+  'internal_error'
+]);
+
+function generateOnDevice({ serverUnreachable = false } = {}) {
   let prepared;
   try {
-    prepared = createPractice(boardText.value);
+    prepared = createPractice(findExpression(boardText.value) ?? boardText.value);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     setMessage('error-alert', error.message);
@@ -1032,8 +1045,34 @@ function generateOnDevice() {
   source = 'template';
   needsReview = false;
   levelsTouched = true;
-  setMessage('status-alert', 'Üç düzey cihazda hazırlandı. Sunucuya kaydedilmedi. Anlatımları düzenleyip çevrimdışı paylaşabilirsiniz.');
+  setMessage(
+    'status-alert',
+    (serverUnreachable ? 'Sunucuya ulaşılamadı. ' : '') +
+      'Üç düzey cihazda hazırlandı. Sunucuya kaydedilmedi. Anlatımları düzenleyip çevrimdışı paylaşabilirsiniz.'
+  );
   requestFocus(fields.basic);
+}
+
+function showOperationPicker(operations) {
+  $('operation-picker-title').textContent =
+    `Tahtada ${operations.length} farklı işlem var. Hangisinden ders oluşturulsun? Seçilmeyenler metinden çıkarılır.`;
+
+  $('operation-options').replaceChildren(...operations.map(operation => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary';
+    button.textContent = operation;
+    button.addEventListener('click', () => {
+      boardText.value = operation;
+      boardText.dispatchEvent(new Event('input', { bubbles: true }));
+      show($('operation-picker'), false);
+      void runAction(generateLevels, 'generate');
+    });
+    return button;
+  }));
+
+  show($('operation-picker'), true);
+  requestFocus($('operation-options').firstElementChild);
 }
 
 async function generateLevels() {
@@ -1043,8 +1082,31 @@ async function generateLevels() {
     throw new ApiError('empty_board');
   }
 
+  // Tahtada birden fazla işlem varsa hangisinden ders oluşturulacağını öğretmen seçer.
+  const operations = findExpressions(text);
+  if (operations.length > 1) {
+    showOperationPicker(operations);
+    return;
+  }
+
   if (navigator.onLine === false) return generateOnDevice();
-  const data = await generateLevelsFromText(text);
+
+  // Wi-Fi bağlı görünüp sunucuya ulaşılamayabilir (hotspot, yanlış adres).
+  // Sunucu 4 saniyede yanıt vermezse veya istek ağ hatasıyla biterse
+  // beklemeden cihazdaki hazır kalıba geç.
+  let data;
+  try {
+    await Promise.race([
+      checkHealth(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new ApiError('network_error')), 4000)
+      )
+    ]);
+    data = await generateLevelsFromText(text);
+  } catch (error) {
+    if (!OFFLINE_FALLBACK_CODES.has(error?.code)) throw error;
+    return generateOnDevice({ serverUnreachable: true });
+  }
 
   fillLesson(data, { keepImage: true });
 
@@ -1549,4 +1611,9 @@ async function initialize() {
 }
 
 void registerServiceWorker();
+setupResultInbox();
+setupNearbyTeacher(level => ({
+  title: String(lesson?.title || boardText.value.trim().split(/\r?\n/)[0] || 'Ders notu').slice(0, 80),
+  material: fields[level].value.trim()
+}));
 void runAction(initialize, 'initialize');

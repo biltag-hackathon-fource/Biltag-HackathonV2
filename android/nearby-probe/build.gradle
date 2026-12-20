@@ -1,0 +1,40 @@
+apply plugin: 'com.android.application'
+
+// Sadece bu deney APK'sına güncel ders motorunu ve paket kodlayıcısını ekle.
+def prepareWeb = tasks.register('prepareProbeWeb', Sync) {
+    into layout.buildDirectory.dir('probeAssets')
+    from('../../frontend') {
+        include 'packet.js', 'fractions.js'
+        into 'public'
+    }
+}
+android {
+    namespace = 'org.tektahta.nearby'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId 'org.tektahta.nearby'
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 3
+        versionName '1.1'
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    sourceSets.main.assets.srcDir('build/probeAssets')
+    // Deneme APK'sı da ana uygulamadaki aktarım kodunu kullanır.
+    sourceSets.main.java.srcDir('../app/src/main/java/org/tektahta/nearby')
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn prepareWeb }
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation "androidx.appcompat:appcompat:$rootProject.ext.androidxAppCompatVersion"
+    implementation 'com.google.android.gms:play-services-nearby:19.5.1'
+    testImplementation "junit:junit:$rootProject.ext.junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$rootProject.ext.androidxJunitVersion"
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+}

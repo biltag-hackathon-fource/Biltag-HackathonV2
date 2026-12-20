@@ -58,6 +58,7 @@
         </svg>
         Kendim Çalış <span>İnternetsiz</span>
       </a>
+      <button class="btn btn-primary nearby-launch" type="button" id="nearby-receive" hidden>Materyali bul</button>
     </section>
 
     <section id="practice" class="card" aria-label="Bireysel çalışma" hidden>
@@ -133,17 +134,33 @@
       <h2 class="section-title" id="missing-lesson-title" tabindex="-1">
         Dersine Hemen Katıl
       </h2>
-      <p>
+      <p id="join-intro">
         Aşağıdan düzeyini seçip sınıf ağındaki dersi otomatik bulabilir veya cihazındaki kayıtlı dersleri açabilirsin.
       </p>
     </section>
+
+    <dialog id="nearby-dialog" class="nearby-dialog" aria-labelledby="nearby-heading">
+      <div class="nearby-head">
+        <h2 id="nearby-heading">Öğretmenden al</h2>
+        <button id="nearby-close" type="button" class="btn btn-ghost btn-sm">Kapat</button>
+      </div>
+      <p class="muted">Bluetooth ve Wi-Fi açık olsun. Öğretmeninle aynı eşleştirme numarasını görürsen onayla.</p>
+      <p id="nearby-status" role="status" tabindex="-1"></p>
+      <button class="btn btn-secondary" type="button" id="nearby-cancel" hidden>Aramayı durdur</button>
+      <form id="nearby-unlock" class="nearby-fields" autocomplete="off" hidden>
+        <label class="form-field">Ders şifresi
+          <input id="nearby-key" type="password" class="input" maxlength="32" autocomplete="off" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Materyali aç</button>
+      </form>
+    </dialog>
 
     <section id="packet-section" class="card stack"
              aria-labelledby="packet-title" hidden>
       <div class="card-header">
         <div class="stack">
           <h2 class="section-title" id="packet-title" tabindex="-1">
-            Sınıftaki Dersi Bul (İnternetsiz)
+            Sınıf ağı ve kayıtlı dersler
           </h2>
           <p class="muted">
             Öğretmeninin açtığı sınıf Wi-Fi ağına bağlıysan düzeyini seç ve düğmeye bas; sana uygun ders otomatik iner ve telefonunda açılır.
@@ -194,7 +211,7 @@
               spellcheck="false"
             ></textarea>
             <small class="form-hint" id="packet-input-hint">
-              Kod düzey ön ekiyle başlar: T (Temel), S (Standart), I (İleri).
+              Kodun türü T (Temel), S (Standart), I (İleri) veya Q (Sorular) olabilir.
             </small>
           </div>
 
@@ -203,7 +220,7 @@
             <input
               id="packet-passcode"
               class="input"
-              type="text"
+              type="password"
               maxlength="32"
               placeholder="Paket şifreliyse öğretmeninin verdiği şifreyi yaz"
               autocomplete="off"
@@ -491,7 +508,7 @@
     <section id="quiz-section" aria-labelledby="quiz-title" hidden>
       <div class="card stack">
         <div class="card-header">
-          <h2 class="section-title" id="quiz-title">Kendini Dene</h2>
+          <h2 class="section-title" id="quiz-title" tabindex="-1">Kendini Dene</h2>
           <span id="progress-text" class="badge badge-neutral"
                 role="status" aria-live="polite" aria-atomic="true">
             0 / 3 soru yanıtlandı
@@ -513,6 +530,16 @@
         <form id="quiz-form" class="stack" aria-describedby="quiz-instructions"
               autocomplete="off" novalidate>
           <div id="questions"></div>
+
+          <fieldset id="offline-identity" class="identity-fields" hidden>
+            <legend>Sonucun öğretmenine gönderilsin</legend>
+            <label class="form-field">Öğrenci numarası
+              <input id="offline-student-no" class="input" type="text" inputmode="numeric" maxlength="12" autocomplete="off">
+            </label>
+            <label class="form-field">Ad soyad
+              <input id="offline-student-name" class="input" type="text" maxlength="60" autocomplete="off">
+            </label>
+          </fieldset>
 
           <div id="quiz-message" role="alert" aria-atomic="true"></div>
 
@@ -545,6 +572,8 @@
             </div>
           </div>
         </div>
+
+        <p id="sync-status" class="muted" role="status" aria-live="polite" hidden></p>
 
         <div id="review-area" hidden>
           <div class="alert alert-warning">
@@ -580,6 +609,12 @@
           </button>
         </div>
       </div>
+    </section>
+
+    <section id="cards-section" class="card stack" aria-labelledby="cards-title" hidden>
+      <h2 class="section-title" id="cards-title" tabindex="-1">Bilgi Kartlarım</h2>
+      <p class="muted">Yanlış yaptığın sorulardan hazırlandı. Konuyu anlayınca kartı kaldırabilirsin.</p>
+      <ul id="cards-list" class="cards-list"></ul>
     </section>
 
     <noscript>

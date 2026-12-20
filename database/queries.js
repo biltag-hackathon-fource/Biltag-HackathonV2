@@ -314,3 +314,60 @@ export function getPublicLesson(db, { lessonId }) {
   const lesson = findLesson(db, lessonId)
   return { id: lesson.id, title: lessonTitle(lesson.approved_text), status: lesson.status }
 }
+
+// Çevrimdışı çözülen soru paketlerinin sonucu. Cevap anahtarı cihazdadır; sunucuya yalnızca
+// puan ve yanlış soruların metni gelir. Aynı clientId tekrar gelirse yeni kayıt açılmaz.
+const MAX_OFFLINE_QUESTIONS = 50
+const MAX_OFFLINE_ROWS = 500
+const textOf = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+
+export function saveOfflineResult(db, body) {
+  if (body === null || typeof body !== 'object') fail('invalid_result')
+  const clientId = textOf(body.clientId, 64)
+  const packetId = textOf(body.packetId, 80)
+  const studentNo = normalizeStudentNo(body.studentNo)
+  const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : ''
+  const { score, total } = body
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientId) || !packetId || !studentNo || name.length < 2 || name.length > 60)
+    fail('invalid_result')
+  if (!Number.isInteger(score) || !Number.isInteger(total) || total < 1 || total > MAX_OFFLINE_QUESTIONS || score < 0 || score > total)
+    fail('invalid_result')
+  const completedAt = new Date(body.completedAt)
+  if (Number.isNaN(completedAt.getTime())) fail('invalid_result')
+  if (!Array.isArray(body.wrong) || body.wrong.length > total - score) fail('invalid_result')
+  const wrong = body.wrong.map(item => {
+    const question = textOf(item?.question, 500)
+    if (!question) fail('invalid_result')
+    return {
+      question,
+      chosen: textOf(item.chosen, 200),
+      correct: textOf(item.correct, 200),
+      note: textOf(item.note, 600)
+    }
+  })
+  const info = db.prepare(
+    `INSERT OR IGNORE INTO offline_results
+       (client_id, packet_id, student_no, student_name, score, total, wrong_json, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(clientId, packetId, studentNo, name, score, total, JSON.stringify(wrong), completedAt.toISOString())
+  // Bu uç herkese açık olduğundan tablo sınırsız büyümesin: en yeni kayıtlar kalır.
+  db.prepare(
+    `DELETE FROM offline_results WHERE client_id NOT IN
+       (SELECT client_id FROM offline_results ORDER BY received_at DESC, rowid DESC LIMIT ${MAX_OFFLINE_ROWS})`
+  ).run()
+  return { stored: info.changes === 1 }
+}
+
+export function listOfflineResults(db) {
+  return db.prepare('SELECT * FROM offline_results ORDER BY received_at DESC LIMIT 200').all().map(row => ({
+    clientId: row.client_id,
+    packetId: row.packet_id,
+    studentNo: row.student_no,
+    name: row.student_name,
+    score: row.score,
+    total: row.total,
+    wrong: JSON.parse(row.wrong_json),
+    completedAt: row.completed_at,
+    receivedAt: row.received_at
+  }))
+}

@@ -5,6 +5,7 @@ import {
   clearStoredStudentProfile,
   openAttempt,
   submitAttempt,
+  sendOfflineResult,
   getApiBaseUrl,
   isNativeMobile,
   discoverOfflinePackets
@@ -21,6 +22,16 @@ import {
 } from './packet.js';
 
 import { startPractice } from './practice.js';
+import { nearbyAvailable, setupNearbyStudent } from './nearby.js';
+import {
+  addCards,
+  flushResults,
+  listCards,
+  newClientId,
+  pendingResultCount,
+  queueResult,
+  removeCard
+} from './results.js';
 
 import {
   createSpeechController,
@@ -37,6 +48,7 @@ const byId = id => document.getElementById(id);
 
 const ui = {
   mode: byId('mode-badge'),
+  nearby: byId('nearby-receive'),
   studentLink: byId('student-link'),
   navReport: byId('nav-report'),
   notifications: byId('notifications'),
@@ -106,6 +118,12 @@ const ui = {
   review: byId('review-area'),
   reviewText: byId('review-text'),
   resultReport: byId('result-report'),
+  identity: byId('offline-identity'),
+  identityNo: byId('offline-student-no'),
+  identityName: byId('offline-student-name'),
+  syncStatus: byId('sync-status'),
+  cardsSection: byId('cards-section'),
+  cardsList: byId('cards-list'),
   restart: byId('restart-button')
 };
 
@@ -237,8 +255,8 @@ function updateSpeechState(state) {
   ui.speakStop.disabled = unavailable || (!speaking && !paused);
 
   ui.speakAll.disabled = unavailable || !attempt;
-  ui.speakMaterial.disabled = unavailable || (!attempt && !offlinePacket);
-  ui.speakQuestions.disabled = unavailable || !attempt;
+  ui.speakMaterial.disabled = unavailable || (!attempt && !offlinePacket?.material);
+  ui.speakQuestions.disabled = unavailable || (!attempt && !offlinePacket?.questions);
   ui.speakResult.disabled = unavailable || !attempt?.result;
 
   ui.speechRate.disabled = unavailable;
@@ -349,12 +367,13 @@ function speakMaterial() {
 }
 
 function speakQuestions() {
-  if (!attempt || !speechAvailable) {
+  const questions = attempt?.questions ?? offlinePacket?.questions;
+  if (!questions || !speechAvailable) {
     return;
   }
 
   speech.speakAllQuestions(
-    attempt.questions,
+    questions,
     selectedAnswers()
   );
 }
@@ -402,6 +421,7 @@ function initializeSpeech() {
 }
 
 function setBusy(value) {
+  ui.nearby.disabled = value;
   busy = value;
 
   ui.authForm.setAttribute('aria-busy', String(value));
@@ -554,6 +574,7 @@ function updateProgress(count, total) {
 
 function clearWork() {
   speech.stop();
+  ui.nearby.hidden = !nearbyAvailable;
 
   attempt = null;
   offlinePacket = null;
@@ -574,6 +595,9 @@ function clearWork() {
   ui.review.hidden = true;
   ui.reviewText.textContent = '';
   ui.score.textContent = '';
+  ui.identity.hidden = true;
+  ui.syncStatus.hidden = true;
+  ui.resultReport.hidden = false;
 
   ui.levelBadge.hidden = true;
   ui.levelBadge.textContent = '';
@@ -584,6 +608,7 @@ function clearWork() {
   ui.studentChip.hidden = false;
 
   ui.submit.textContent = defaultSubmitText;
+  ui.submit.hidden = false;
   ui.submit.disabled = busy;
   ui.instructions.textContent = defaultInstructions;
 
@@ -598,7 +623,8 @@ function showMissingLesson() {
   student = null;
   pendingLevel = null;
 
-  ui.mode.textContent = isNativeMobile() && !getApiBaseUrl() ? 'Çevrimdışı Hazır' : 'Canlı Bağlantı';
+  ui.mode.textContent = navigator.onLine === false || (isNativeMobile() && !getApiBaseUrl())
+    ? 'Çevrimdışı Hazır' : 'Canlı Bağlantı';
   ui.notifications.replaceChildren();
   ui.errors.replaceChildren();
   ui.loading.hidden = true;
@@ -610,7 +636,11 @@ function showMissingLesson() {
   ui.packetSection.hidden = false;
   renderOfflinePacketList();
 
-  ui.missingLessonTitle.focus();
+  if (nearbyAvailable) {
+    window.scrollTo(0, 0);
+  } else {
+    ui.missingLessonTitle.focus();
+  }
 }
 
 function formatSavedDate(isoString) {
@@ -633,7 +663,7 @@ function renderOfflinePacketList() {
     const info = createElement('div', 'offline-item-info');
     const meta = createElement('div', 'packet-meta');
 
-    const levelLabel = LEVELS[item.level] ?? item.prefix;
+    const levelLabel = item.level === 'questions' ? 'Sorular' : LEVELS[item.level] ?? item.prefix;
     const badgeClass = validLevel(item.level) ? `badge-${item.level}` : 'badge-neutral';
     const badgeText = item.encrypted
       ? `${levelLabel} (Kilitli · TT1E-${item.prefix})`
@@ -690,11 +720,7 @@ function renderOfflinePacketList() {
 }
 
 function openOfflinePacket(record) {
-  if (!record || record.level === 'questions' || typeof record.material !== 'string') {
-    ui.packetError.replaceChildren();
-    alertMessage(ui.packetError, 'Bu paket yalnızca soru verisi içeriyor; önce bir konu anlatım paketi açın.', 'warning');
-    return;
-  }
+  const isQuiz = record.level === 'questions';
 
   clearWork();
 
@@ -702,6 +728,7 @@ function openOfflinePacket(record) {
   student = null;
   pendingLevel = null;
   offlinePacket = record;
+  ui.nearby.hidden = true;
 
   ui.notifications.replaceChildren();
   ui.errors.replaceChildren();
@@ -713,27 +740,49 @@ function openOfflinePacket(record) {
   ui.authSection.hidden = true;
   ui.selection.hidden = true;
 
-  const levelLabel = LEVELS[record.level] ?? record.prefix;
+  const levelLabel = isQuiz ? 'Sorular' : LEVELS[record.level] ?? record.prefix;
   const badgeClass = validLevel(record.level) ? `badge-${record.level}` : 'badge-neutral';
 
   ui.mode.textContent = 'Çevrimdışı Paket';
-  ui.lessonTitle.textContent = record.title || record.lessonId;
+  ui.lessonTitle.textContent = isQuiz ? 'Soru paketi' : record.title || record.lessonId;
   ui.levelBadge.className = `badge ${badgeClass}`;
   ui.levelBadge.textContent = `${levelLabel} · TT1${record.encrypted ? 'E' : ''}-${record.prefix}`;
   ui.levelBadge.hidden = false;
-  ui.studentChip.textContent = 'Çevrimdışı okuma modu';
+  ui.studentChip.textContent = isQuiz ? 'Çevrimdışı çalışma' : 'Çevrimdışı okuma modu';
   ui.switchStudent.hidden = true;
   ui.backToPacketsBtn.hidden = false;
 
-  ui.material.textContent = record.material;
-  ui.fraction.hidden = !/1\s*\/\s*2\s*\+\s*1\s*\/\s*4/u.test(record.material);
-
   ui.lessonHeader.hidden = false;
   ui.audioToolbar.hidden = false;
-  ui.materialSection.hidden = false;
+  if (isQuiz) {
+    renderQuestions(record.questions);
+    refreshChoices();
+    ui.quizSection.hidden = false;
+    if (isGradable(record)) {
+      prepareIdentity();
+      ui.instructions.textContent = 'Her soru için bir seçenek işaretle. İnternet olmasa da puanın bu cihazda hesaplanır; bağlantı gelince öğretmenine gönderilir.';
+    } else {
+      ui.submit.hidden = true;
+      ui.instructions.textContent = 'Yanıtlarını bu ekranda işaretleyebilirsin. Bu paketin doğru cevapları yok; seçimlerin kaydedilmez ve gönderilmez.';
+    }
+  } else {
+    ui.material.textContent = record.material;
+    ui.fraction.hidden = !/1\s*\/\s*2\s*\+\s*1\s*\/\s*4/u.test(record.material);
+    ui.materialSection.hidden = false;
+  }
 
   updateSpeechState(speech.getState());
-  ui.materialTitle.focus();
+  ui.lessonTitle.focus();
+}
+
+function saveAndOpenPacket(packet, token) {
+  if (packet.level === 'questions') packet.title = 'Soru paketi (' + packet.questions.length + ' soru)';
+  saveOfflinePacket(packet, { token });
+  renderOfflinePacketList();
+  ui.packetInput.value = '';
+  ui.packetPasscode.value = '';
+  openOfflinePacket(packet);
+  notify('Materyal açıldı ve bu cihaza kaydedildi.', 'success');
 }
 
 async function handleDecodePacket() {
@@ -752,18 +801,7 @@ async function handleDecodePacket() {
 
   try {
     const decoded = await decodePacket(token, passcode ? { passcode } : {});
-    saveOfflinePacket(decoded, { token });
-    renderOfflinePacketList();
-
-    if (decoded.level === 'questions') {
-      alertMessage(ui.packetError, 'Soru paketi kaydedildi. Anlatımı okumak için TT1-T, TT1-S veya TT1-I paketi gir.', 'info');
-      return;
-    }
-
-    ui.packetInput.value = '';
-    ui.packetPasscode.value = '';
-    openOfflinePacket(decoded);
-    notify('Çevrimdışı ders paketi açıldı ve cihaza kaydedildi.', 'success');
+    saveAndOpenPacket(decoded, token);
   } catch (error) {
     const message = error instanceof PacketError
       ? error.message
@@ -965,7 +1003,7 @@ function renderQuestions(questions) {
     };
 
     audioButton.addEventListener('click', () => {
-      if (!speechAvailable || !attempt) {
+      if (!speechAvailable || (!attempt && !offlinePacket?.questions)) {
         return;
       }
 
@@ -1015,6 +1053,8 @@ function displayResult(result, { restored = false, focus = true } = {}) {
   updateProgress(result.total, result.total);
 
   const feedback = result.support;
+
+  if (!restored) cardFromSupport(feedback);
 
   ui.success.hidden = feedback != null;
   ui.review.hidden = feedback == null;
@@ -1104,6 +1144,7 @@ async function startAttempt(level, focus = true) {
     );
 
     renderQuestions(attempt.questions);
+    ui.nearby.hidden = true;
 
     ui.audioToolbar.hidden = false;
     ui.materialSection.hidden = false;
@@ -1216,21 +1257,186 @@ function collectAnswers() {
   return Object.fromEntries(entries);
 }
 
+// Cevap anahtarı olan (şifreli) soru paketleri cihazda puanlanır.
+function isGradable(record) {
+  return record?.level === 'questions' &&
+    Array.isArray(record.questions) &&
+    record.questions.length > 0 &&
+    record.questions.every(question => Number.isInteger(question.key));
+}
+
+const DEVICE_STUDENT_KEY = 'tek_tahta_cihaz_ogrenci_v1';
+let shownOfflineResult = false;
+
+function prepareIdentity() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(DEVICE_STUDENT_KEY) ?? 'null');
+  } catch {
+    saved = null;
+  }
+  saved ??= getStoredStudentProfile();
+  ui.identityNo.value = saved?.studentNo ?? '';
+  ui.identityName.value = saved?.name ?? '';
+  ui.identity.disabled = false;
+  ui.identity.hidden = false;
+  shownOfflineResult = false;
+}
+
+function setSync(text) {
+  if (!shownOfflineResult) return;
+  ui.syncStatus.textContent = text;
+  ui.syncStatus.hidden = false;
+}
+
+async function syncResults() {
+  const waiting = pendingResultCount();
+  if (!waiting) return;
+
+  if (navigator.onLine === false) {
+    setSync('Sonucun bu cihazda saklandı. İnternet gelince öğretmenine otomatik gönderilecek.');
+    return;
+  }
+
+  setSync('Sonucun öğretmenine gönderiliyor…');
+  const { pending } = await flushResults(sendOfflineResult);
+  setSync(pending === 0
+    ? 'Sonucun öğretmenine gönderildi.'
+    : 'Sonucun bu cihazda saklandı. Öğretmenin sunucusuna ulaşınca otomatik gönderilecek.');
+}
+
+function renderCards() {
+  const cards = listCards();
+  ui.cardsSection.hidden = cards.length === 0;
+
+  ui.cardsList.replaceChildren(...cards.map(card => {
+    const item = createElement('li', 'knowledge-card');
+    item.append(createElement('strong', '', card.question));
+
+    if (card.chosen) item.append(createElement('span', 'card-wrong', 'Seçtiğin: ' + card.chosen));
+    if (card.correct) item.append(createElement('span', 'card-right', 'Doğru cevap: ' + card.correct));
+    if (card.note) item.append(createElement('span', '', card.note));
+    if (card.missed > 1) item.append(createElement('span', 'muted', card.missed + ' kez yanlış yaptın.'));
+
+    const done = createElement('button', 'btn btn-ghost btn-sm', 'Anladım, kartı kaldır');
+    done.type = 'button';
+    done.addEventListener('click', () => {
+      removeCard(card.id);
+      renderCards();
+    });
+    item.append(done);
+    return item;
+  }));
+}
+
+function gradeOffline() {
+  const studentNo = ui.identityNo.value.trim();
+  const name = normalizeName(ui.identityName.value);
+
+  if (!validStudentNo(studentNo) || !validName(name)) {
+    alertMessage(ui.quizMessage, 'Öğrenci numaran 1–12 rakamdan, adın 2–60 karakterden oluşmalı.', 'warning');
+    (validStudentNo(studentNo) ? ui.identityName : ui.identityNo).focus();
+    return;
+  }
+
+  const answers = collectAnswers();
+  if (!answers) return;
+
+  const wrong = [];
+  let score = 0;
+
+  for (const question of offlinePacket.questions) {
+    const chosen = answers[question.id];
+    if (chosen === question.key) {
+      score += 1;
+    } else {
+      wrong.push({
+        question: question.text,
+        chosen: question.choices[chosen],
+        correct: question.choices[question.key],
+        note: question.note ?? ''
+      });
+    }
+  }
+
+  const result = {
+    clientId: newClientId(),
+    packetId: offlinePacket.lessonId,
+    studentNo,
+    name,
+    score,
+    total: offlinePacket.questions.length,
+    wrong,
+    completedAt: new Date().toISOString()
+  };
+
+  try {
+    localStorage.setItem(DEVICE_STUDENT_KEY, JSON.stringify({ studentNo, name }));
+  } catch {
+    // Kaydedilemezse bir sonraki çözümde yeniden yazılır.
+  }
+
+  queueResult(result);
+  addCards(wrong);
+  showOfflineResult(result);
+  void syncResults();
+}
+
+function showOfflineResult({ score, total, wrong }) {
+  speech.stop();
+  submitted = true;
+  shownOfflineResult = true;
+
+  ui.quizMessage.replaceChildren();
+  ui.score.textContent = score + ' / ' + total;
+
+  for (const group of groups) {
+    for (const input of group.inputs) input.disabled = true;
+  }
+
+  ui.identity.disabled = true;
+  ui.submit.disabled = true;
+  ui.submit.textContent = 'Yanıtlar Değerlendirildi';
+  ui.instructions.textContent = 'Sonucun hesaplandı. Bu çalışmadaki seçimlerin artık değiştirilemez.';
+  updateProgress(total, total);
+
+  ui.success.hidden = wrong.length > 0;
+  ui.review.hidden = wrong.length === 0;
+  ui.reviewText.textContent = wrong.length + ' soruyu yanlış yaptın. Bunlar için aşağıda Bilgi Kartı hazırladım.';
+
+  ui.resultReport.hidden = true;
+  ui.restart.hidden = true;
+  ui.resultSection.hidden = false;
+
+  renderCards();
+  updateSpeechState(speech.getState());
+  ui.resultTitle.focus();
+}
+
+// Çevrimiçi çalışmada sunucunun önerdiği tekrar adımı da kart olur.
+function cardFromSupport(support) {
+  const group = groups.find(item => item.id === support?.questionId);
+  const question = group?.fieldset.querySelector('legend')?.textContent.replace(/^\d+\.\s*/u, '');
+  if (!question || !support.text) return;
+
+  addCards([{ question, chosen: '', correct: '', note: support.text }]);
+  renderCards();
+}
+
 async function handleSubmit(event) {
   event.preventDefault();
 
-  if (
-    busy ||
-    submitted ||
-    !student ||
-    !attempt ||
-    groups.length === 0
-  ) {
+  if (busy || submitted || groups.length === 0 || (!offlinePacket && (!student || !attempt))) {
     return;
   }
 
   ui.errors.replaceChildren();
   ui.quizMessage.replaceChildren();
+
+  if (offlinePacket && isGradable(offlinePacket)) {
+    gradeOffline();
+    return;
+  }
 
   const answers = collectAnswers();
 
@@ -1396,6 +1602,7 @@ async function initialize() {
     showError(error);
 
     ui.retryArea.hidden = false;
+    ui.missingLesson.hidden = false;
     ui.packetSection.hidden = false;
     renderOfflinePacketList();
     ui.authSection.hidden = true;
@@ -1586,5 +1793,12 @@ if (new URLSearchParams(window.location.search).get('mod') === 'bireysel') {
     updateSpeechState(speech.getState());
   });
 } else {
+  setupNearbyStudent(saveAndOpenPacket);
+  renderCards();
+  void syncResults();
+  window.addEventListener('online', () => void syncResults());
+  setInterval(() => {
+    if (pendingResultCount() > 0) void syncResults();
+  }, 30000);
   void initialize();
 }

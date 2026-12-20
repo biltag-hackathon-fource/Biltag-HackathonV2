@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 
-const MIGRATIONS = ['001_tek_tahta.sql']
+const MIGRATIONS = ['001_tek_tahta.sql', '002_offline_results.sql']
 
 // path verilmezse bellek içi veritabanı açılır (testler için).
 export function openDatabase(path = ':memory:') {

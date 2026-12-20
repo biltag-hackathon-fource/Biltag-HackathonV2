@@ -13,8 +13,10 @@ import {
   getStudentDetails,
   getSummary,
   listLessons,
+  listOfflineResults,
   openAttempt,
   publishLesson,
+  saveOfflineResult,
   submitAttempt,
   updateLesson
 } from '../database/queries.js'
@@ -34,6 +36,7 @@ const ERRORS = {
   invalid_level: [400, 'Düzey geçersiz.'],
   invalid_student: [400, 'Öğrenci bilgisi geçersiz.'],
   invalid_answers: [400, 'Cevaplar geçersiz.'],
+  invalid_result: [400, 'Sonuç bilgisi geçersiz.'],
   empty_image: [400, 'Görsel boş.'],
   invalid_image: [400, 'Görsel geçersiz.'],
   unauthorized: [401, 'Bu işlem için öğretmen oturumu gerekli.'],
@@ -368,6 +371,17 @@ export function createApiHandler({ db, sessionSecret, ai } = {}) {
       const attemptId = decode(p.id, 'invalid_answers')
       const r = submitAttempt(db, { attemptId, studentNo: body.studentNo, answers: body.answers })
       ok(res, { score: r.score, total: r.total, support: r.support })
+    }
+  })
+
+  route('offline-results', {
+    POST: async (req, res) => {
+      const r = saveOfflineResult(db, await readJson(req))
+      ok(res, r, r.stored ? 201 : 200)
+    },
+    GET: (req, res) => {
+      teacher(req)
+      ok(res, { results: listOfflineResults(db) })
     }
   })
 
