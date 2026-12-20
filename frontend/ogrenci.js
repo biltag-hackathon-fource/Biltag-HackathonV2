@@ -4,8 +4,23 @@ import {
   getStoredStudentProfile,
   clearStoredStudentProfile,
   openAttempt,
-  submitAttempt
+  submitAttempt,
+  getApiBaseUrl,
+  isNativeMobile,
+  discoverOfflinePackets
 } from './api.js';
+
+import {
+  PacketError,
+  inspectPacket,
+  decodePacket,
+  selectPacketForLevel,
+  saveOfflinePacket,
+  listOfflinePackets,
+  removeOfflinePacket
+} from './packet.js';
+
+import { startPractice } from './practice.js';
 
 import {
   createSpeechController,
@@ -31,6 +46,19 @@ const ui = {
   retry: byId('retry-button'),
   missingLesson: byId('missing-lesson-section'),
   missingLessonTitle: byId('missing-lesson-title'),
+  packetSection: byId('packet-section'),
+  packetTitle: byId('packet-title'),
+  pullOfflineBtn: byId('pull-offline-btn'),
+  pullStatus: byId('pull-status'),
+  pullLevelRadios: [...document.querySelectorAll('input[name="pullLevel"]')],
+  manualPacketDetails: byId('manual-packet-details'),
+  packetInput: byId('packet-input'),
+  packetPasscode: byId('packet-passcode'),
+  packetError: byId('packet-error'),
+  decodePacketBtn: byId('decode-packet-btn'),
+  offlineListEmpty: byId('offline-list-empty'),
+  offlinePacketList: byId('offline-packet-list'),
+  backToPacketsBtn: byId('back-to-packets-btn'),
   authSection: byId('auth-section'),
   authForm: byId('auth-form'),
   studentNo: byId('student-no-input'),
@@ -84,6 +112,7 @@ const ui = {
 let lesson = null;
 let student = null;
 let attempt = null;
+let offlinePacket = null;
 let groups = [];
 let busy = false;
 let submitted = false;
@@ -182,6 +211,9 @@ function errorMessage(error) {
     case 'network':
       return 'Sunucuya ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene.';
 
+    case 'server_not_configured':
+      return 'Sunucu adresi ayarlı değil. Aşağıdaki "Yerel Sınıf Sunucusu Ayarı" bölümünden adresi gir veya çevrimdışı TT1 paketi kullan.';
+
     default:
       return 'İşlem tamamlanamadı. Lütfen tekrar dene.';
   }
@@ -205,7 +237,7 @@ function updateSpeechState(state) {
   ui.speakStop.disabled = unavailable || (!speaking && !paused);
 
   ui.speakAll.disabled = unavailable || !attempt;
-  ui.speakMaterial.disabled = unavailable || !attempt;
+  ui.speakMaterial.disabled = unavailable || (!attempt && !offlinePacket);
   ui.speakQuestions.disabled = unavailable || !attempt;
   ui.speakResult.disabled = unavailable || !attempt?.result;
 
@@ -292,7 +324,20 @@ function speakFullLesson() {
 }
 
 function speakMaterial() {
-  if (!attempt || !lesson || !speechAvailable) {
+  if (!speechAvailable) {
+    return;
+  }
+
+  if (offlinePacket) {
+    speech.speakLessonMaterial(
+      offlinePacket.title,
+      LEVELS[offlinePacket.level] ?? '',
+      offlinePacket.material
+    );
+    return;
+  }
+
+  if (!attempt || !lesson) {
     return;
   }
 
@@ -511,6 +556,7 @@ function clearWork() {
   speech.stop();
 
   attempt = null;
+  offlinePacket = null;
   groups = [];
   submitted = false;
 
@@ -533,6 +579,9 @@ function clearWork() {
   ui.levelBadge.textContent = '';
   ui.resetArea.hidden = true;
   ui.restart.hidden = true;
+  ui.backToPacketsBtn.hidden = true;
+  ui.switchStudent.hidden = false;
+  ui.studentChip.hidden = false;
 
   ui.submit.textContent = defaultSubmitText;
   ui.submit.disabled = busy;
@@ -549,6 +598,7 @@ function showMissingLesson() {
   student = null;
   pendingLevel = null;
 
+  ui.mode.textContent = getApiBaseUrl() ? 'Canlı Bağlantı' : 'Çevrimdışı Hazır';
   ui.notifications.replaceChildren();
   ui.errors.replaceChildren();
   ui.loading.hidden = true;
@@ -557,8 +607,178 @@ function showMissingLesson() {
   ui.lessonHeader.hidden = true;
   ui.selection.hidden = true;
   ui.missingLesson.hidden = false;
+  ui.packetSection.hidden = false;
+  renderOfflinePacketList();
 
   ui.missingLessonTitle.focus();
+}
+
+function formatSavedDate(isoString) {
+  try {
+    return new Intl.DateTimeFormat('tr-TR', {
+      dateStyle: 'short',
+      timeStyle: 'short'
+    }).format(new Date(isoString));
+  } catch {
+    return '';
+  }
+}
+
+function renderOfflinePacketList() {
+  const items = listOfflinePackets();
+  ui.offlineListEmpty.hidden = items.length > 0;
+
+  const nodes = items.map(item => {
+    const li = createElement('li', 'offline-item');
+    const info = createElement('div', 'offline-item-info');
+    const meta = createElement('div', 'packet-meta');
+
+    const levelLabel = LEVELS[item.level] ?? item.prefix;
+    const badgeClass = validLevel(item.level) ? `badge-${item.level}` : 'badge-neutral';
+    const badgeText = item.encrypted
+      ? `${levelLabel} (Kilitli · TT1E-${item.prefix})`
+      : `${levelLabel} (TT1-${item.prefix})`;
+    const badge = createElement('span', `badge ${badgeClass}`, badgeText);
+
+    meta.append(badge);
+
+    if (item.savedAt) {
+      meta.append(createElement('span', '', formatSavedDate(item.savedAt)));
+    }
+
+    info.append(createElement('strong', '', item.title || item.lessonId), meta);
+
+    const actions = createElement('div', 'offline-item-actions');
+
+    const openBtn = createElement('button', 'btn btn-primary btn-sm', 'Aç');
+    openBtn.type = 'button';
+    openBtn.addEventListener('click', () => {
+      if (item.encrypted && item.token && typeof item.material !== 'string') {
+        if (ui.manualPacketDetails) {
+          ui.manualPacketDetails.open = true;
+        }
+        ui.packetError.replaceChildren();
+        ui.packetInput.value = item.token;
+        ui.packetPasscode.value = '';
+        alertMessage(
+          ui.packetError,
+          'Bu şifreli dersi açmak için sınıf şifresini girip "Paketi Çöz ve Dersi Aç" düğmesine bas.',
+          'info'
+        );
+        ui.packetPasscode.focus();
+        return;
+      }
+
+      openOfflinePacket(item);
+    });
+
+    const deleteBtn = createElement('button', 'btn btn-ghost btn-sm', 'Sil');
+    deleteBtn.type = 'button';
+    deleteBtn.setAttribute('aria-label', `${item.title || item.lessonId} çevrimdışı paketini sil`);
+    deleteBtn.addEventListener('click', () => {
+      removeOfflinePacket(item.id);
+      renderOfflinePacketList();
+      notify('Çevrimdışı ders cihazdan kaldırıldı.', 'info');
+    });
+
+    actions.append(openBtn, deleteBtn);
+    li.append(info, actions);
+    return li;
+  });
+
+  ui.offlinePacketList.replaceChildren(...nodes);
+}
+
+function openOfflinePacket(record) {
+  if (!record || record.level === 'questions' || typeof record.material !== 'string') {
+    ui.packetError.replaceChildren();
+    alertMessage(ui.packetError, 'Bu paket yalnızca soru verisi içeriyor; önce bir konu anlatım paketi açın.', 'warning');
+    return;
+  }
+
+  clearWork();
+
+  lesson = null;
+  student = null;
+  pendingLevel = null;
+  offlinePacket = record;
+
+  ui.notifications.replaceChildren();
+  ui.errors.replaceChildren();
+  ui.packetError.replaceChildren();
+  ui.loading.hidden = true;
+  ui.retryArea.hidden = true;
+  ui.missingLesson.hidden = true;
+  ui.packetSection.hidden = true;
+  ui.authSection.hidden = true;
+  ui.selection.hidden = true;
+
+  const levelLabel = LEVELS[record.level] ?? record.prefix;
+  const badgeClass = validLevel(record.level) ? `badge-${record.level}` : 'badge-neutral';
+
+  ui.mode.textContent = 'Çevrimdışı Paket';
+  ui.lessonTitle.textContent = record.title || record.lessonId;
+  ui.levelBadge.className = `badge ${badgeClass}`;
+  ui.levelBadge.textContent = `${levelLabel} · TT1${record.encrypted ? 'E' : ''}-${record.prefix}`;
+  ui.levelBadge.hidden = false;
+  ui.studentChip.textContent = 'Çevrimdışı okuma modu';
+  ui.switchStudent.hidden = true;
+  ui.backToPacketsBtn.hidden = false;
+
+  ui.material.textContent = record.material;
+  ui.fraction.hidden = !/1\s*\/\s*2\s*\+\s*1\s*\/\s*4/u.test(record.material);
+
+  ui.lessonHeader.hidden = false;
+  ui.audioToolbar.hidden = false;
+  ui.materialSection.hidden = false;
+
+  updateSpeechState(speech.getState());
+  ui.materialTitle.focus();
+}
+
+async function handleDecodePacket() {
+  ui.packetError.replaceChildren();
+
+  const token = String(ui.packetInput.value ?? '').trim();
+  const passcode = String(ui.packetPasscode.value ?? '').trim();
+
+  if (!token) {
+    alertMessage(ui.packetError, 'Lütfen öğretmeninden aldığın TT1 paket kodunu yapıştır.', 'warning');
+    ui.packetInput.focus();
+    return;
+  }
+
+  ui.decodePacketBtn.disabled = true;
+
+  try {
+    const decoded = await decodePacket(token, passcode ? { passcode } : {});
+    saveOfflinePacket(decoded, { token });
+    renderOfflinePacketList();
+
+    if (decoded.level === 'questions') {
+      alertMessage(ui.packetError, 'Soru paketi kaydedildi. Anlatımı okumak için TT1-T, TT1-S veya TT1-I paketi gir.', 'info');
+      return;
+    }
+
+    ui.packetInput.value = '';
+    ui.packetPasscode.value = '';
+    openOfflinePacket(decoded);
+    notify('Çevrimdışı ders paketi açıldı ve cihaza kaydedildi.', 'success');
+  } catch (error) {
+    const message = error instanceof PacketError
+      ? error.message
+      : 'Paket kodu çözülemedi. Kodu eksiksiz kopyaladığından emin ol.';
+
+    alertMessage(ui.packetError, message, 'danger');
+
+    if (error instanceof PacketError && (error.code === 'passcode_required' || error.code === 'wrong_passcode')) {
+      ui.packetPasscode.focus();
+    } else {
+      ui.packetInput.focus();
+    }
+  } finally {
+    ui.decodePacketBtn.disabled = false;
+  }
 }
 
 function showUnpublishedLesson() {
@@ -588,6 +808,7 @@ function showAuth({ focus = false, preserveFields = false } = {}) {
 
   ui.loading.hidden = true;
   ui.missingLesson.hidden = true;
+  ui.packetSection.hidden = true;
   ui.lessonHeader.hidden = true;
   ui.selection.hidden = true;
   ui.authSection.hidden = false;
@@ -1100,6 +1321,7 @@ async function initialize() {
 
   ui.retryArea.hidden = true;
   ui.missingLesson.hidden = true;
+  ui.packetSection.hidden = true;
   ui.loading.hidden = false;
   ui.authSection.hidden = true;
   ui.selection.hidden = true;
@@ -1174,6 +1396,8 @@ async function initialize() {
     showError(error);
 
     ui.retryArea.hidden = false;
+    ui.packetSection.hidden = false;
+    renderOfflinePacketList();
     ui.authSection.hidden = true;
     ui.lessonHeader.hidden = true;
     ui.selection.hidden = true;
@@ -1207,6 +1431,92 @@ ui.authForm.addEventListener('input', event => {
 });
 
 ui.switchStudent.addEventListener('click', switchStudent);
+ui.backToPacketsBtn.addEventListener('click', showMissingLesson);
+ui.decodePacketBtn.addEventListener('click', () => {
+  void handleDecodePacket();
+});
+function setPullStatus(message, isError = false) {
+  if (!ui.pullStatus) return;
+
+  if (!message) {
+    ui.pullStatus.hidden = true;
+    ui.pullStatus.textContent = '';
+    return;
+  }
+
+  ui.pullStatus.textContent = message;
+  ui.pullStatus.hidden = false;
+  ui.pullStatus.className = isError ? 'alert alert-danger' : 'audio-status';
+}
+
+function getSelectedPullLevel() {
+  const checked = ui.pullLevelRadios.find(radio => radio.checked);
+  return checked && validLevel(checked.value) ? checked.value : 'standard';
+}
+
+function refreshPullLevelCards() {
+  for (const radio of ui.pullLevelRadios) {
+    radio.parentElement?.classList.toggle('is-selected', radio.checked);
+  }
+}
+
+async function handlePullOfflinePacket() {
+  if (!ui.pullOfflineBtn) return;
+
+  ui.packetError.replaceChildren();
+  const level = getSelectedPullLevel();
+  const levelLabel = LEVELS[level];
+
+  ui.pullOfflineBtn.disabled = true;
+  setPullStatus(`Sınıf ağında ${levelLabel} düzey dersi aranıyor…`);
+
+  try {
+    const { packets } = await discoverOfflinePackets();
+    const token = selectPacketForLevel(packets, level);
+    const info = inspectPacket(token);
+    const passcode = String(ui.packetPasscode.value ?? '').trim();
+
+    if (info.encrypted && !passcode) {
+      setPullStatus('Ders bulundu! Öğretmeninin verdiği sınıf şifresini girip açabilirsin.');
+      if (ui.manualPacketDetails) {
+        ui.manualPacketDetails.open = true;
+      }
+      ui.packetInput.value = token;
+      alertMessage(
+        ui.packetError,
+        'Bu ders şifrelidir. Öğretmeninin verdiği sınıf şifresini yazıp "Paketi Çöz ve Dersi Aç" düğmesine bas.',
+        'info'
+      );
+      ui.packetPasscode.focus();
+      return;
+    }
+
+    const decoded = await decodePacket(token, passcode ? { passcode } : {});
+    saveOfflinePacket(decoded, { token });
+    renderOfflinePacketList();
+    setPullStatus('');
+    ui.packetPasscode.value = '';
+    ui.packetInput.value = '';
+    openOfflinePacket(decoded);
+    notify(`${levelLabel} düzey dersi sınıf ağından alındı ve cihaza kaydedildi.`, 'success');
+  } catch (error) {
+    const message = error instanceof PacketError || error instanceof ApiError
+      ? error.message
+      : 'Sınıfta uygun düzey dersi bulunamadı.';
+    setPullStatus(message, true);
+  } finally {
+    ui.pullOfflineBtn.disabled = false;
+  }
+}
+
+ui.pullOfflineBtn?.addEventListener('click', () => {
+  void handlePullOfflinePacket();
+});
+
+for (const radio of ui.pullLevelRadios) {
+  radio.addEventListener('change', refreshPullLevelCards);
+}
+refreshPullLevelCards();
 
 for (const button of ui.levelButtons) {
   button.addEventListener('click', () => {
@@ -1237,18 +1547,44 @@ if (
   'serviceWorker' in navigator &&
   ['http:', 'https:'].includes(window.location.protocol)
 ) {
-  const registerWorker = () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Ders, çevrimdışı kullanım etkinleştirilemediğinde de açılabilir.
-    });
-  };
-
-  if (document.readyState === 'complete') {
-    registerWorker();
+  if (isNativeMobile()) {
+    navigator.serviceWorker.getRegistrations()
+      .then(registrations => Promise.all(registrations.map(reg => reg.unregister())))
+      .catch(() => {});
   } else {
-    window.addEventListener('load', registerWorker, { once: true });
+    const registerWorker = () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Ders, çevrimdışı kullanım etkinleştirilemediğinde de açılabilir.
+      });
+    };
+
+    if (document.readyState === 'complete') {
+      registerWorker();
+    } else {
+      window.addEventListener('load', registerWorker, { once: true });
+    }
   }
 }
 
 initializeSpeech();
-void initialize();
+
+if (new URLSearchParams(window.location.search).get('mod') === 'bireysel') {
+  document.title = 'Kendim Çalış | Tek Tahta';
+  byId('page-title').textContent = 'Kendim Çalış';
+  byId('student-intro').textContent = 'Kesirleri kendi hızında öğren. Anlatım bu cihazda hazırlanır.';
+  document.querySelector('.practice-link').hidden = true;
+  ui.mode.textContent = 'İnternetsiz çalışma';
+  ui.speakAll.hidden = true;
+  ui.speakQuestions.hidden = true;
+  ui.speakMaterial.setAttribute('aria-controls', 'practice-result');
+  byId('audio-toolbar-description').textContent = 'Seçtiğin anlatımı Türkçe dinleyebilirsin.';
+
+  startPractice(material => {
+    if (offlinePacket) speech.stop();
+    offlinePacket = material;
+    ui.audioToolbar.hidden = !material;
+    updateSpeechState(speech.getState());
+  });
+} else {
+  void initialize();
+}

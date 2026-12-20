@@ -14,7 +14,20 @@ export function verbalizeMathTurkish(text) {
     .trim();
 }
 
+function getNativeTtsPlugin() {
+  if (!globalThis.Capacitor?.isNativePlatform?.()) {
+    return null;
+  }
+
+  const plugin = globalThis.Capacitor?.Plugins?.TekTahtaTTS;
+  return plugin && typeof plugin.speak === 'function' ? plugin : null;
+}
+
 export function isSpeechSupported() {
+  if (getNativeTtsPlugin()) {
+    return true;
+  }
+
   return (
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
@@ -264,7 +277,13 @@ export function createSpeechController({
 } = {}) {
   const browserWindow = typeof window !== 'undefined' ? window : null;
   const useBrowser = provider === 'browser';
-  const synthesis = useBrowser && isSpeechSupported()
+  const nativeTts = useBrowser ? getNativeTtsPlugin() : null;
+  const synthesis = useBrowser && !nativeTts &&
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    'SpeechSynthesisUtterance' in window &&
+    Boolean(window.speechSynthesis) &&
+    typeof window.SpeechSynthesisUtterance === 'function'
     ? browserWindow.speechSynthesis
     : null;
 
@@ -292,7 +311,7 @@ export function createSpeechController({
   const proxyEndpoint = useBrowser ? null : resolveAudioEndpoint();
 
   const supported = useBrowser
-    ? Boolean(synthesis)
+    ? Boolean(nativeTts || synthesis)
     : Boolean(
         proxyEndpoint &&
         typeof browserWindow?.fetch === 'function' &&
@@ -323,6 +342,7 @@ export function createSpeechController({
   let currentRequest = null;
   let nextTimer = null;
   let ownsSynthesis = false;
+  let nativeSpeaking = false;
   let destroyed = false;
 
   const voiceSubscriptions = new Set();
@@ -395,6 +415,11 @@ export function createSpeechController({
       currentUtterance.onpause = null;
       currentUtterance.onresume = null;
       currentUtterance = null;
+    }
+
+    if (nativeTts) {
+      nativeSpeaking = false;
+      Promise.resolve(nativeTts.stop?.()).catch(() => {});
     }
 
     if (synthesis && ownsSynthesis) {
@@ -671,10 +696,45 @@ export function createSpeechController({
     }
   }
 
+  async function playNativeChunk(token) {
+    if (!isCurrent(token) || !nativeTts || state.status !== 'speaking') {
+      return;
+    }
+
+    nativeSpeaking = true;
+
+    try {
+      const result = await nativeTts.speak({
+        text: chunks[chunkIndex],
+        lang: 'tr-TR',
+        rate: state.rate,
+        ...(state.voiceURI ? { voiceURI: state.voiceURI } : {})
+      });
+
+      if (!isCurrent(token) || state.status !== 'speaking' || result?.stopped) {
+        return;
+      }
+
+      nativeSpeaking = false;
+      advance(token);
+    } catch {
+      if (!isCurrent(token) || state.status !== 'speaking') {
+        return;
+      }
+
+      fail(token, 'Metin seslendirilemedi.');
+    } finally {
+      if (isCurrent(token)) {
+        nativeSpeaking = false;
+      }
+    }
+  }
+
   function playCurrentChunk(token) {
     if (
       !isCurrent(token) ||
       state.status !== 'speaking' ||
+      nativeSpeaking ||
       currentUtterance ||
       currentAudio ||
       currentRequest
@@ -687,7 +747,9 @@ export function createSpeechController({
       return;
     }
 
-    if (useBrowser) {
+    if (nativeTts) {
+      void playNativeChunk(token);
+    } else if (useBrowser) {
       playBrowserChunk(token);
     } else {
       void playProxyChunk(token);
@@ -790,7 +852,10 @@ export function createSpeechController({
     clearNextTimer();
 
     try {
-      if (useBrowser && currentUtterance) {
+      if (nativeTts) {
+        nativeSpeaking = false;
+        Promise.resolve(nativeTts.stop?.()).catch(() => {});
+      } else if (useBrowser && currentUtterance) {
         synthesis.pause();
       } else if (currentAudio) {
         currentAudio.pause();
@@ -823,7 +888,9 @@ export function createSpeechController({
     if (!isCurrent(token) || state.status !== 'speaking') return false;
 
     try {
-      if (useBrowser && currentUtterance) {
+      if (nativeTts) {
+        playCurrentChunk(token);
+      } else if (useBrowser && currentUtterance) {
         synthesis.resume();
       } else if (currentAudio) {
         void startAudio(currentAudio, token);
@@ -954,7 +1021,25 @@ export function createSpeechController({
     }
 
     voiceSubscriptions.add(unsubscribe);
-    handleVoicesChanged();
+    if (nativeTts && typeof nativeTts.getVoices === 'function') {
+      Promise.resolve(nativeTts.getVoices())
+        .then(result => {
+          if (!subscribed || destroyed) return;
+          const allVoices = Array.isArray(result?.voices) ? result.voices : [];
+          const turkish = allVoices.filter(isTurkishVoice);
+          const selected = turkish.length > 0 ? turkish : allVoices;
+          callback(selected.map(({ voiceURI, name, lang }) => ({
+            voiceURI,
+            name,
+            lang
+          })));
+        })
+        .catch(() => {
+          if (subscribed && !destroyed) callback([]);
+        });
+    } else {
+      handleVoicesChanged();
+    }
 
     return unsubscribe;
   }

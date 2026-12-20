@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tek Tahta</string>
+    <string name="title_activity_main">Tek Tahta</string>
+    <string name="package_name">org.tektahta.app</string>
+    <string name="custom_url_scheme">org.tektahta.app</string>
+</resources>

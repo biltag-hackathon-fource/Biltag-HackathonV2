@@ -8,10 +8,21 @@ import {
   getLesson,
   createLesson,
   updateLessonLevels,
-  publishLesson
+  publishLesson,
+  getApiBaseUrl,
+  isNativeMobile,
+  isOfflineShareSupported,
+  startOfflineBroadcast,
+  stopOfflineBroadcast
 } from './api.js';
 
 import { createSpeechController } from './speech.js';
+import { createPractice } from './fractions.js';
+import {
+  LEVEL_PREFIX,
+  PacketError,
+  encodeLevelPacket
+} from './packet.js';
 
 const $ = id => document.getElementById(id);
 
@@ -51,6 +62,8 @@ const ERROR_MESSAGES = {
   unauthorized: 'Öğretmen oturumunuz sona ermiş olabilir. Lütfen işlemi tekrar deneyin.',
   forbidden: 'Bu derse erişme veya bu işlemi yapma yetkiniz bulunmuyor.',
   network_error: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+  server_not_configured: 'Sunucu adresi ayarlı değil. Yukarıdaki "Yerel Sınıf Sunucusu Ayarı" bölümünden bilgisayarınızın adresini girin.',
+  invalid_server_url: 'Geçerli bir sunucu adresi girin (ör. http://192.168.43.1:3000).',
   invalid_lesson: 'Ders bilgileri geçersiz. Tahta metnini ve düzey içeriklerini kontrol edin.',
   not_found: 'Seçilen ders bulunamadı. Ders listesini yenileyip tekrar deneyin.',
   invalid_level: 'Geçerli bir düzey seçin.',
@@ -125,6 +138,7 @@ const rotateImageButton = $('rotate-image-btn');
 const clearImageButton = $('clear-image-btn');
 const sampleButton = $('load-demo-btn');
 const generateButton = $('generate-btn');
+const generateLocalButton = $('generate-local-btn');
 const publishButton = $('publish-btn');
 const reviewWarning = $('review-warning');
 const sampleWarning = $('sample-warning');
@@ -142,9 +156,17 @@ const speechButtons = Object.fromEntries(
 );
 
 const copyButtons = Array.from(document.querySelectorAll('[data-copy]'));
+const copyPacketButtons = Array.from(document.querySelectorAll('[data-copy-packet]'));
+const packetPasscodeInput = $('packet-passcode-input');
+const offlineBroadcastPanel = $('offline-broadcast-panel');
+const broadcastOfflineButton = $('broadcast-offline-btn');
+const broadcastStatusBadge = $('broadcast-status-badge');
+
+let broadcasting = false;
 
 let lessons = [];
 let lesson = null;
+let localLessonId = null;
 let source = 'text';
 let needsReview = false;
 let levelsTouched = false;
@@ -395,14 +417,43 @@ function updateNavigation(lessonId) {
   $('summary-cta').href = lessonUrl('./sinif-ozeti.html', lessonId);
 }
 
-function renderShareCards(lessonId) {
-  for (const level of SHARE_LEVELS) {
-    const url = lessonUrl('./ogrenci.html', lessonId, level);
-    const link = $(`share-${level}`);
+function shareableStudentUrl(lessonId, level) {
+  const baseUrl = isNativeMobile() ? getApiBaseUrl() : '';
 
-    link.href = url;
-    link.textContent = url;
-    $(`open-${level}`).href = url;
+  if (baseUrl) {
+    const url = new URL('./ogrenci.html', `${baseUrl}/`);
+
+    if (lessonId) {
+      url.searchParams.set('lesson', lessonId);
+    }
+
+    if (level && level !== 'general') {
+      url.searchParams.set('level', level);
+    }
+
+    return url.href;
+  }
+
+  return lessonUrl('./ogrenci.html', lessonId, level);
+}
+
+function renderShareCards(lessonId) {
+  const native = isNativeMobile();
+
+  for (const level of SHARE_LEVELS) {
+    const shareUrl = shareableStudentUrl(lessonId, level);
+    const localUrl = lessonUrl('./ogrenci.html', lessonId, level);
+    const link = $(`share-${level}`);
+    const openLink = $(`open-${level}`);
+
+    link.href = shareUrl;
+    link.textContent = shareUrl;
+    openLink.href = localUrl;
+
+    if (native) {
+      openLink.removeAttribute('target');
+      openLink.removeAttribute('rel');
+    }
   }
 }
 
@@ -420,6 +471,7 @@ function updateControls() {
   clearImageButton.disabled = busy || (!sourceImageFile && !selectedImage && !imageProcessing);
   sampleButton.disabled = busy;
   generateButton.disabled = busy || !hasText;
+  generateLocalButton.disabled = busy || !hasText;
   publishButton.disabled = busy || !hasText || !hasAllLevels() || published;
 
   uploadZone.setAttribute('aria-disabled', String(busy));
@@ -434,6 +486,30 @@ function updateControls() {
 
   for (const button of copyButtons) {
     button.disabled = busy || !published;
+  }
+
+  const allLevelsReady = hasAllLevels();
+
+  for (const button of copyPacketButtons) {
+    button.disabled = busy || !allLevelsReady;
+  }
+
+  if (packetPasscodeInput) {
+    packetPasscodeInput.disabled = busy || !allLevelsReady;
+  }
+
+  if (broadcastOfflineButton) {
+    const supported = isOfflineShareSupported();
+    show(broadcastOfflineButton, supported);
+    broadcastOfflineButton.disabled = busy || (!allLevelsReady && !broadcasting);
+    broadcastOfflineButton.textContent = broadcasting
+      ? 'Yayını Durdur'
+      : 'Sınıfa Çevrimdışı Yayınla';
+  }
+
+  if (broadcastStatusBadge) {
+    broadcastStatusBadge.textContent = broadcasting ? 'Yayın Açık' : 'Kapalı';
+    broadcastStatusBadge.className = `badge ${broadcasting ? 'badge-success' : 'badge-neutral'}`;
   }
 
   updateSpeechButtons();
@@ -482,6 +558,7 @@ function refresh() {
   badge.className = `badge ${published ? 'badge-success' : 'badge-draft'}`;
 
   show(sharePanel, published);
+  show(offlineBroadcastPanel, hasAllLevels() || broadcasting);
 
   if (published) {
     renderShareCards(lesson.id);
@@ -726,6 +803,20 @@ function showPreviewFile(file, altLabel) {
   show(uploadPreview, true);
 }
 
+function isSupportedImageFile(file) {
+  const type = String(file?.type ?? '').toLowerCase();
+
+  if (ALLOWED_IMAGE_TYPES.has(type)) {
+    return true;
+  }
+
+  if (!type) {
+    return /\.(png|jpe?g|webp)$/i.test(String(file?.name ?? ''));
+  }
+
+  return false;
+}
+
 async function selectImage(file) {
   if (busy || !file) return;
 
@@ -737,7 +828,7 @@ async function selectImage(file) {
       throw new ApiError('empty_image');
     }
 
-    if (!ALLOWED_IMAGE_TYPES.has(String(file.type ?? '').toLowerCase())) {
+    if (!isSupportedImageFile(file)) {
       throw new ApiError('unsupported_image_format');
     }
 
@@ -844,6 +935,7 @@ function startNewLesson() {
   clearMessages();
 
   lesson = null;
+  localLessonId = null;
   source = 'text';
   needsReview = false;
   levelsTouched = false;
@@ -886,6 +978,7 @@ async function extractImage() {
   const result = await extractBoardTextFromImage(selectedImage);
 
   lesson = null;
+  localLessonId = null;
   boardText.value = result.text ?? '';
   writeLevels();
 
@@ -919,6 +1012,30 @@ async function loadSample() {
   await refreshLessonList();
 }
 
+function generateOnDevice() {
+  let prepared;
+  try {
+    prepared = createPractice(boardText.value);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    setMessage('error-alert', error.message);
+    boardText.setAttribute('aria-invalid', 'true');
+    requestFocus(boardText);
+    return;
+  }
+
+  // Sunucudaki bir taslağı değiştirmeden yeni bir yerel çalışma başlat.
+  lesson = null;
+  localLessonId = null;
+  renderLessons(NEW_LESSON);
+  writeLevels(prepared.levels);
+  source = 'template';
+  needsReview = false;
+  levelsTouched = true;
+  setMessage('status-alert', 'Üç düzey cihazda hazırlandı. Sunucuya kaydedilmedi. Anlatımları düzenleyip çevrimdışı paylaşabilirsiniz.');
+  requestFocus(fields.basic);
+}
+
 async function generateLevels() {
   const text = boardText.value.trim();
 
@@ -926,6 +1043,7 @@ async function generateLevels() {
     throw new ApiError('empty_board');
   }
 
+  if (navigator.onLine === false) return generateOnDevice();
   const data = await generateLevelsFromText(text);
 
   fillLesson(data, { keepImage: true });
@@ -1046,11 +1164,7 @@ function fallbackCopy(text) {
   }
 }
 
-async function copyLink(level) {
-  if (!isPublished() || !SHARE_LEVELS.includes(level)) return;
-
-  const link = $(`share-${level}`);
-  const text = link.href;
+async function copyText(text) {
   let copied = false;
 
   if (navigator.clipboard?.writeText) {
@@ -1065,6 +1179,15 @@ async function copyLink(level) {
   if (!copied) {
     copied = fallbackCopy(text);
   }
+
+  return copied;
+}
+
+async function copyLink(level) {
+  if (!isPublished() || !SHARE_LEVELS.includes(level)) return;
+
+  const link = $(`share-${level}`);
+  const copied = await copyText(link.href);
 
   if (copied) {
     const label = level === 'general' ? 'Genel ders' : LEVEL_LABELS[level];
@@ -1082,6 +1205,125 @@ async function copyLink(level) {
   }
 
   setMessage('error-alert', ERROR_MESSAGES.copy_failed);
+}
+
+async function buildLevelPacketToken(level, passcode) {
+  // Aynı dersin üç paketi ortak kimlik taşır. Yeni ders eski paketin üzerine yazılmaz.
+  if (!lesson?.id && !localLessonId) {
+    localLessonId = 'yerel-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+  }
+  const lessonId = lesson?.id || localLessonId;
+  const rawTitle = lesson?.title || boardText.value.trim().split(/\r?\n/)[0] || 'Çevrimdışı Ders';
+  const title = String(rawTitle).trim().slice(0, 80) || 'Çevrimdışı Ders';
+
+  return encodeLevelPacket(
+    {
+      lessonId,
+      title,
+      level,
+      material: fields[level].value.trim()
+    },
+    passcode ? { passcode } : {}
+  );
+}
+
+async function copyPacket(level) {
+  if (!hasAllLevels() || !LEVELS.includes(level)) return;
+
+  clearMessages();
+
+  const passcode = String(packetPasscodeInput?.value ?? '').trim();
+
+  if (passcode && (passcode.length < 4 || passcode.length > 32)) {
+    setMessage('error-alert', 'Sınıf şifresi 4 ile 32 karakter arasında olmalıdır.');
+    requestFocus(packetPasscodeInput);
+    return;
+  }
+
+  try {
+    const token = await buildLevelPacketToken(level, passcode);
+    const copied = await copyText(token);
+    const prefix = LEVEL_PREFIX[level];
+    const tag = `${passcode ? 'TT1E' : 'TT1'}-${prefix}`;
+
+    if (copied) {
+      showToast(`${tag} paketi kopyalandı (${token.length} karakter).`);
+      setMessage(
+        'status-alert',
+        `${tag} çevrimdışı paketi kopyalandı (${token.length} karakter). Öğrenciler bu kodu internetsiz olarak Öğrenci Ekranında açabilir.`
+      );
+      return;
+    }
+
+    setMessage('error-alert', `${ERROR_MESSAGES.copy_failed} Paket kodu: ${token}`);
+  } catch (error) {
+    if (error instanceof PacketError) {
+      setMessage('error-alert', error.message);
+      return;
+    }
+
+    setMessage('error-alert', ERROR_MESSAGES.internal_error);
+  }
+}
+
+async function toggleOfflineBroadcast() {
+  clearMessages();
+
+  if (broadcasting) {
+    try {
+      await stopOfflineBroadcast();
+    } finally {
+      broadcasting = false;
+      refresh();
+      showToast('Çevrimdışı sınıf yayını durduruldu.');
+      setMessage('status-alert', 'Çevrimdışı sınıf yayını durduruldu.');
+    }
+    return;
+  }
+
+  if (!hasAllLevels()) {
+    setMessage('error-alert', 'Yayınlamak için üç düzeyin tamamını doldurun.');
+    return;
+  }
+
+  const passcode = String(packetPasscodeInput?.value ?? '').trim();
+
+  if (passcode && (passcode.length < 4 || passcode.length > 32)) {
+    setMessage('error-alert', 'Sınıf şifresi 4 ile 32 karakter arasında olmalıdır.');
+    requestFocus(packetPasscodeInput);
+    return;
+  }
+
+  if (broadcastOfflineButton) {
+    broadcastOfflineButton.disabled = true;
+  }
+
+  try {
+    const packets = await Promise.all(
+      LEVELS.map(level => buildLevelPacketToken(level, passcode))
+    );
+    const title = String(
+      lesson?.title || boardText.value.trim().split(/\r?\n/)[0] || 'Çevrimdışı Ders'
+    ).trim().slice(0, 80);
+
+    await startOfflineBroadcast({ title, packets });
+    broadcasting = true;
+    showToast('3 düzey sınıf ağına yayınlandı. Öğrenciler "Sınıftaki Dersi Bul" ile çekebilir.');
+    setMessage(
+      'status-alert',
+      passcode
+        ? 'Şifreli TT1E paketleri (T/S/I) sınıf ağına yayınlanıyor. Öğrenciler kendi düzeylerini seçip şifreyle açabilir.'
+        : '3 düzey (TT1-T, TT1-S, TT1-I) sınıf ağına yayınlanıyor. Öğrenciler aynı Wi-Fi ağına bağlanıp "Sınıftaki Dersi Bul ve Aç" düğmesine basabilir.'
+    );
+  } catch (error) {
+    broadcasting = false;
+    setMessage(
+      'error-alert',
+      error?.message || 'Çevrimdışı sınıf yayını başlatılamadı.'
+    );
+  } finally {
+    refresh();
+  }
 }
 
 subjectSelect.addEventListener('change', () => {
@@ -1165,6 +1407,10 @@ sampleButton.addEventListener('click', () => {
   void runAction(loadSample, 'sample');
 });
 
+generateLocalButton.addEventListener('click', () => {
+  void runAction(generateOnDevice, 'generate');
+});
+
 generateButton.addEventListener('click', () => {
   void runAction(generateLevels, 'generate');
 });
@@ -1212,6 +1458,12 @@ for (const button of copyButtons) {
   });
 }
 
+for (const button of copyPacketButtons) {
+  button.addEventListener('click', () => {
+    void copyPacket(button.dataset.copyPacket);
+  });
+}
+
 window.addEventListener('pagehide', event => {
   stopSpeech();
 
@@ -1229,6 +1481,16 @@ async function registerServiceWorker() {
     return;
   }
 
+  if (isNativeMobile()) {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map(reg => reg.unregister()));
+    } catch {
+      // Yerel mobil ortamda temizleme hatası uygulamayı etkilemez.
+    }
+    return;
+  }
+
   try {
     await navigator.serviceWorker.register('./sw.js');
   } catch (error) {
@@ -1236,13 +1498,33 @@ async function registerServiceWorker() {
   }
 }
 
-async function initialize() {
+function updateModeBadge() {
+  if (navigator.onLine === false || (isNativeMobile() && !getApiBaseUrl())) {
+    $('mode-badge').textContent = 'Çevrimdışı Hazır';
+    return;
+  }
+
   $('mode-badge').textContent = API_MODE === 'api'
     ? 'Canlı Bağlantı'
     : 'Çevrimdışı';
+}
 
+broadcastOfflineButton?.addEventListener('click', () => {
+  void toggleOfflineBroadcast();
+});
+
+async function initialize() {
+  updateModeBadge();
   renderSubjects();
   startNewLesson();
+
+  if (navigator.onLine === false || (isNativeMobile() && !getApiBaseUrl())) {
+    setMessage(
+      'status-alert',
+      'İnternetsiz çalışabilirsiniz. Kesir toplama işlemini yazın ve “Cihazda Oluştur”u seçin.'
+    );
+    return;
+  }
 
   const { lessons: availableLessons } = await listLessons();
 
