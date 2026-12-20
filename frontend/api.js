@@ -230,7 +230,7 @@ function getDefaultMetaApiBaseUrl() {
 }
 
 export function getApiBaseUrl() {
-  const defaultMeta = getDefaultMetaApiBaseUrl();
+  const defaultMeta = isNativeMobile() ? getDefaultMetaApiBaseUrl() : '';
 
   if (isNativeMobile() && defaultMeta) {
     return defaultMeta;
