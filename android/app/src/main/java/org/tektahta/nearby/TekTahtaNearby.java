@@ -22,7 +22,7 @@ import com.google.android.gms.nearby.Nearby;
 import com.google.android.gms.nearby.connection.*;
 import java.util.ArrayList;
 
-@CapacitorPlugin(name = "NearbyProbe", permissions = {
+@CapacitorPlugin(name = "TekTahtaNearby", permissions = {
     @Permission(alias = "location", strings = {"android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"}),
     @Permission(alias = "bluetooth", strings = {"android.permission.BLUETOOTH_SCAN",
@@ -30,7 +30,7 @@ import java.util.ArrayList;
     @Permission(alias = "wifi", strings = {"android.permission.NEARBY_WIFI_DEVICES"}),
     @Permission(alias = "local", strings = {"android.permission.ACCESS_LOCAL_NETWORK"})
 })
-public class NearbyProbe extends Plugin {
+public class TekTahtaNearby extends Plugin {
     private static final String SERVICE = "org.tektahta.nearby.tt1e.v1";
     private static final Strategy STRATEGY = Strategy.P2P_POINT_TO_POINT;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -48,7 +48,9 @@ public class NearbyProbe extends Plugin {
         return aliases.toArray(new String[0]);
     }
 
-    private boolean airplaneOffline() {
+    // Uçak modu denetimi yalnızca bağımsız deney APK'sında zorunlu.
+    private boolean connectionAllowed() {
+        if (!getConfig().getBoolean("requireAirplaneMode", false)) return true;
         var context = getContext();
         var network = context.getSystemService(ConnectivityManager.class);
         var caps = network.getNetworkCapabilities(network.getActiveNetwork());
@@ -60,10 +62,10 @@ public class NearbyProbe extends Plugin {
     public void start(PluginCall call) {
         ui.post(() -> {
             if (active != null || awaitingPermissions != null) {
-                call.reject("Bir deneme zaten sürüyor.");
+                call.reject("Bir aktarım zaten sürüyor.");
                 return;
             }
-            if (!airplaneOffline()) {
+            if (!connectionAllowed()) {
                 call.reject("Uçak modunu açın ve bağlı Wi-Fi ağından ayrılın. Bluetooth ve Wi-Fi açık kalsın.");
                 return;
             }
@@ -122,7 +124,7 @@ public class NearbyProbe extends Plugin {
             awaitingPermissions.reject("İptal edildi.");
             awaitingPermissions = null;
         }
-        if (active != null) active.fail("Deneme durduruldu.");
+        if (active != null) active.fail("Aktarım durduruldu.");
     }
 
     @Override protected void handleOnStop() { stop(); }
@@ -219,10 +221,10 @@ public class NearbyProbe extends Plugin {
             }
             connected = true;
             if (outgoing == null) {
-                progress("Bağlandı. Bir şifreli ders bekleniyor…");
+                progress("Bağlandı. Şifreli materyal bekleniyor…");
                 return;
             }
-            if (!airplaneOffline()) {
+            if (!connectionAllowed()) {
                 fail("Uçak modu veya internet bağlantısı değişti.");
                 return;
             }
@@ -286,7 +288,7 @@ public class NearbyProbe extends Plugin {
 
         void finish(String code) {
             if (active != this) return;
-            if (!airplaneOffline()) {
+            if (!connectionAllowed()) {
                 fail("Uçak modu veya internet bağlantısı değişti.");
                 return;
             }

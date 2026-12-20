@@ -535,6 +535,39 @@ main > section + section, main > .card + .card { margin-top: var(--gap); }
 }
 .hidden, [hidden] { display: none !important; }
 
+.nearby-launch { margin-top: 1rem; }
+.nearby-dialog fieldset { min-inline-size: 0; }
+.nearby-dialog {
+  width: min(32rem, calc(100% - 1.5rem));
+  max-height: 92vh;
+  max-height: 92dvh;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nearby-dialog::backdrop { background: rgb(13 32 27 / 52%); }
+.nearby-dialog > * + * { margin-top: 1rem; }
+.nearby-head, .nearby-kinds { display: flex; gap: .5rem; align-items: center; justify-content: space-between; }
+.nearby-head h2 { font-size: 1.25rem; }
+.nearby-fields, .nearby-question { display: grid; gap: .9rem; border: 0; padding: 0; min-width: 0; }
+.nearby-fields > *, .nearby-question > * { min-width: 0; }
+.nearby-kinds label { flex: 1; display: flex; gap: .5rem; justify-content: center; align-items: center; padding: .75rem .25rem; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.nearby-kinds label:has(:checked) { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 700; }
+.nearby-dialog .textarea { min-height: 5rem; }
+.nearby-preview { white-space: pre-wrap; max-height: 12rem; overflow: auto; padding: .85rem; background: var(--surface-muted); border-radius: var(--radius-sm); }
+.nearby-question legend { color: var(--primary); font-weight: 700; padding-bottom: .5rem; }
+.nearby-choices { display: grid; gap: .5rem; }
+.nearby-choices label { display: flex; gap: .65rem; align-items: center; }
+#nearby-status:empty { display: none; }
+#nearby-status { padding: .85rem; border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--primary); }
+#nearby-status[data-error] { color: var(--danger); background: var(--danger-soft); }
+
 @media (max-width: 960px) {
   .grid-3, .share-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .site-header > .container { gap: .625rem 1rem; }

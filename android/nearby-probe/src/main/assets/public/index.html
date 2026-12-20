@@ -3,57 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'">
   <title>Tek Tahta • Nearby</title>
-  <style>
-    * {box-sizing:border-box}
-    body {margin:0;background:#f8f6f0;color:#163f34;font:16px/1.5 system-ui,sans-serif}
-    main {max-width:520px;margin:auto;padding:24px 18px}
-    header {display:flex;align-items:center;justify-content:space-between;font-weight:700}
-    small {background:#ffde92;border-radius:24px;padding:5px 12px}
-    h1 {line-height:1.18;font-size:28px;margin:26px 0 10px}
-    p {margin:8px 0 16px}
-    section {background:white;border:1px solid #d8dfd8;border-radius:20px;padding:18px;margin-top:18px}
-    strong, label {display:block;font-weight:700}
-    input,button {font:inherit;border-radius:12px;width:100%;padding:13px;margin-top:10px}
-    button {background:#175642;color:white;font-weight:700;border:1px solid #175642}
-    input {border:1px solid #7b988d}
-    #cancel,#reset {background:white;color:#175642}
-    #details {font-variant-numeric:tabular-nums;font-size:14px;overflow-wrap:anywhere}
-    #status {border-left:4px solid #deae46;padding-left:14px;font-weight:600;margin:18px 0}
-    #status[data-state=error] {color:#992f1f;border-color:currentColor}
-    #status[data-state=done] {border-color:#258264}
-    #lesson {border-radius:16px;padding:18px;color:white;background:#173e34}
-    button:disabled {opacity:.55}
-  </style>
+  <link rel="stylesheet" href="./probe.css">
   <script type="module" src="./probe.js"></script>
 </head>
 <body><main>
-  <header>Tek Tahta <small>Nearby denemesi</small></header>
-  <h1>İki telefon, tek ders</h1>
-  <p>Uçak modunu açın. Bluetooth ve Wi-Fi’yi tekrar açın. Ağa bağlanmayın, erişim noktası kapalı kalsın.</p>
-  <div role="status" id="status">Hazırlanıyor…</div>
+  <header><strong>Tek Tahta</strong><small>İnternetsiz paylaşım</small></header>
+  <h1 id="title">Materyal paylaş</h1>
+  <details>
+    <summary>Bağlantı için ne gerekli?</summary>
+    <p>İki telefonda da uçak modunu açın. Bluetooth ve Wi-Fi’yi yeniden açın. Ağa bağlanmayın, erişim noktası kapalı kalsın. İki ekrandaki eşleştirme numaraları aynıysa onaylayın.</p>
+  </details>
+  <p role="status" id="status" tabindex="-1">Hazırlanıyor…</p>
   <p id="details" hidden></p>
   <div id="roles" hidden>
-    <section>
-      <strong>Öğretmen</strong>
-      <p>2/4 + 5/7 · Standart düzey</p>
-      <label for="key">Deneme için ders şifresi</label>
-      <input id="key" autocomplete="off" type="password" maxlength="32" placeholder="4–32 karakter">
-      <button id="send">Dersi gönder</button>
-    </section>
-    <section>
-      <strong>Öğrenci</strong>
-      <button id="receive">Dersi bul</button>
+    <div class="switch" role="group" aria-label="Rol">
+      <button id="teacher" aria-pressed="true">Öğretmen</button>
+      <button id="student" aria-pressed="false">Öğrenci</button>
+    </div>
+    <form id="editor" class="card">
+      <fieldset>
+        <legend>Ne göndermek istiyorsunuz?</legend>
+        <div class="kinds">
+          <label><input type="radio" name="kind" value="note" checked> Ders notu</label>
+          <label><input type="radio" name="kind" value="quiz"> Soru</label>
+        </div>
+      </fieldset>
+      <div id="note">
+        <label>Başlık <span>(isteğe bağlı)</span>
+          <input id="subject" maxlength="120" placeholder="Örn. Kesirlerde toplama">
+        </label>
+        <label>Ders notu
+          <textarea id="material" rows="4" placeholder="Öğrenciye göndereceğiniz notu yazın veya yapıştırın."></textarea>
+        </label>
+        <button type="button" id="example" class="link">Örnek notu yükle</button>
+      </div>
+      <div id="quiz" hidden>
+        <div id="questions"></div>
+        <button type="button" class="outline" id="add">+ Soru ekle</button>
+      </div>
+      <label class="password">Ders şifresi
+        <input id="key" autocomplete="off" type="password" maxlength="32" placeholder="4–32 karakter">
+      </label>
+      <button id="send" class="primary" type="submit">Notu gönder</button>
+    </form>
+    <section id="finder" class="card" hidden>
+      <h2>Öğretmenden al</h2>
+      <p>Öğretmenin gönderimi başlattığında yakındaki ders notunu veya soruları bul.</p>
+      <button id="receive" class="primary">Materyali bul</button>
     </section>
   </div>
-  <button id="cancel" hidden>İptal et</button>
-  <form id="unlock" hidden>
-    <label for="pass">Öğretmenin belirlediği ders şifresi</label>
-    <input id="pass" autocomplete="off" type="password" maxlength="32" required>
-    <button id="open" type="submit">Dersi aç</button>
+  <button id="cancel" class="outline" hidden>İptal et</button>
+  <form id="unlock" class="card" hidden>
+    <label>Öğretmenin belirlediği ders şifresi
+      <input id="pass" autocomplete="off" type="password" maxlength="32" required>
+    </label>
+    <button id="open" class="primary" type="submit">Materyali aç</button>
   </form>
-  <p id="lesson" hidden></p>
-  <button id="reset" hidden>Yeni deneme</button>
+  <article id="lesson" class="card" hidden></article>
+  <button id="reset" class="outline" hidden>Paylaşıma dön</button>
+  <template id="question-template">
+    <fieldset class="question">
+      <legend></legend>
+      <label>Soru metni<textarea rows="2" placeholder="Sorunuzu yazın"></textarea></label>
+      <div class="choices"></div>
+      <button class="link remove" type="button">Soruyu kaldır</button>
+    </fieldset>
+  </template>
 </main></body>
 </html>

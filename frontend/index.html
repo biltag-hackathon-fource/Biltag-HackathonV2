@@ -48,7 +48,63 @@
         </svg>
         Kendim Çalış <span>İnternetsiz</span>
       </a>
+      <button type="button" class="btn btn-primary nearby-launch" data-nearby-send hidden>İnternetsiz materyal gönder</button>
     </section>
+
+    <dialog id="nearby-dialog" class="nearby-dialog" aria-labelledby="nearby-heading">
+      <div class="nearby-head">
+        <h2 id="nearby-heading">Materyal gönder</h2>
+        <button class="btn btn-ghost btn-sm" type="button" id="nearby-close">Kapat</button>
+      </div>
+      <p class="muted">Bluetooth ve Wi-Fi açık olsun. Öğrenci kendi ekranında “Materyali bul”u seçsin. İki telefonda aynı numarayı görürseniz onaylayın.</p>
+      <form id="nearby-form" autocomplete="off">
+        <fieldset id="nearby-fields" class="nearby-fields">
+          <legend class="sr-only">Gönderilecek materyal</legend>
+          <div class="nearby-kinds">
+            <label><input type="radio" name="kind" value="note" checked> Ders notu</label>
+            <label><input type="radio" name="kind" value="quiz"> Soru</label>
+          </div>
+          <div id="nearby-note" class="nearby-fields">
+            <label class="form-field">Notun kaynağı
+              <select class="select" id="nearby-level">
+                <option value="custom">Kendi notumu yazacağım</option>
+                <option value="basic">Temel anlatım</option>
+                <option value="standard">Standart anlatım</option>
+                <option value="advanced">İleri anlatım</option>
+              </select>
+            </label>
+            <p id="nearby-preview" class="nearby-preview" hidden></p>
+            <div id="nearby-custom" class="nearby-fields">
+              <label class="form-field">Başlık (isteğe bağlı)
+                <input id="nearby-title" class="input" type="text" maxlength="120" placeholder="Örn. Kesirlerde toplama">
+              </label>
+              <label class="form-field">Ders notu
+                <textarea id="nearby-material" class="textarea" rows="4" placeholder="Notunuzu yazın veya yapıştırın."></textarea>
+              </label>
+              <button class="btn btn-secondary btn-sm" id="nearby-example" type="button">Örnek notu yükle</button>
+            </div>
+          </div>
+          <div id="nearby-quiz" class="nearby-fields" hidden>
+            <div id="nearby-questions" class="nearby-fields"></div>
+            <button class="btn btn-secondary" type="button" id="nearby-add">+ Soru ekle</button>
+          </div>
+          <label class="form-field">Ders şifresi
+            <input type="password" class="input" id="nearby-key" maxlength="32" placeholder="4–32 karakter" autocomplete="off">
+          </label>
+          <button class="btn btn-primary" type="submit" id="nearby-send">Notu gönder</button>
+        </fieldset>
+      </form>
+      <p id="nearby-status" role="status" tabindex="-1"></p>
+      <button class="btn btn-secondary" type="button" id="nearby-cancel" hidden>Aktarımı durdur</button>
+      <template id="nearby-template">
+        <fieldset class="nearby-question">
+          <legend></legend>
+          <label class="form-field">Soru metni<textarea class="textarea" rows="2"></textarea></label>
+          <div class="nearby-choices"></div>
+          <button class="btn btn-ghost btn-sm" type="button">Soruyu kaldır</button>
+        </fieldset>
+      </template>
+    </dialog>
 
     <ol class="stepper" aria-label="Ders hazırlama adımları">
       <li id="step-1" class="step is-active" aria-current="step">Tahta İçeriği</li>
@@ -365,12 +421,13 @@
           </svg>
           Dersi Yayımla
         </button>
+        <button type="button" class="btn btn-primary" data-nearby-send hidden>Yakındaki öğrenciye gönder</button>
       </div>
 
       <div id="offline-broadcast-panel" class="packet-box hidden">
         <div class="card-header">
           <div class="stack">
-            <h3 id="offline-broadcast-title">İnternetsiz Sınıf Paylaşımı (TT1)</h3>
+            <h3 id="offline-broadcast-title">Sınıf ağı ve ders koduyla paylaşım</h3>
             <p class="muted">
               Telefonunuzun hotspot (kişisel erişim noktası) özelliğini açıp aşağıdaki düğmeye basın. Öğrenciler aynı Wi-Fi ağına bağlandığında kendi düzeylerindeki paketi otomatik indirebilir.
             </p>

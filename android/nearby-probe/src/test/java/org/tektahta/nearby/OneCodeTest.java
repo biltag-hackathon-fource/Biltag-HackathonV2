@@ -11,8 +11,14 @@ public class OneCodeTest {
         assertEquals(FRAME, OneCode.decode(OneCode.encode(FRAME)));
     }
 
-    @Test public void acceptsAtMostOneEncryptedStandardFrame() {
-        for (String invalid : new String[]{ "", "TT1-S-YWJj.1234abcd", "TT1E-Q-YWJj.1234abcd",
+    @Test public void acceptsEncryptedQuestions() {
+        String questions = FRAME.replace("-S-", "-Q-");
+        assertEquals(questions, OneCode.decode(OneCode.encode(questions)));
+        assertThrows(IllegalArgumentException.class, () -> OneCode.encode(FRAME + questions));
+    }
+
+    @Test public void acceptsAtMostOneEncryptedMaterial() {
+        for (String invalid : new String[]{ "", "TT1-S-YWJj.1234abcd", "TT1-Q-YWJj.1234abcd", "TT1E-X-YWJj.1234abcd",
                 FRAME + "\n" + FRAME, FRAME + " ", "TT1E-S-ç.1234abcd" }) {
             assertThrows(IllegalArgumentException.class, () -> OneCode.encode(invalid));
             assertThrows(IllegalArgumentException.class, () -> OneCode.decode(invalid.getBytes(StandardCharsets.UTF_8)));

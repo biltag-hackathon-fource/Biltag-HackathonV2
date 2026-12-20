@@ -1,1 +1,1 @@
-{"appId":"org.tektahta.nearby","appName":"Tek Tahta Deneme","loggingBehavior":"none","server":{"androidScheme":"https"}}
+{"appId":"org.tektahta.nearby","appName":"Tek Tahta Deneme","loggingBehavior":"none","server":{"androidScheme":"https"},"plugins":{"TekTahtaNearby":{"requireAirplaneMode":true}}}

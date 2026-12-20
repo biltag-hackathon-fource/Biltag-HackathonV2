@@ -18,6 +18,7 @@ import {
 
 import { createSpeechController } from './speech.js';
 import { createPractice } from './fractions.js';
+import { setupNearbyTeacher } from './nearby.js';
 import {
   LEVEL_PREFIX,
   PacketError,
@@ -1549,4 +1550,8 @@ async function initialize() {
 }
 
 void registerServiceWorker();
+setupNearbyTeacher(level => ({
+  title: String(lesson?.title || boardText.value.trim().split(/\r?\n/)[0] || 'Ders notu').slice(0, 80),
+  material: fields[level].value.trim()
+}));
 void runAction(initialize, 'initialize');
