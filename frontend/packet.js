@@ -162,7 +162,9 @@ function sanitizeLevelPayload(input) {
   };
 }
 
-function sanitizeQuestionPayload(input) {
+// keepKey: öğretmenin işaretlediği doğru seçenek (key) ve açıklama (note) korunur.
+// Yalnızca şifreli aktarımda taşınır; cihazda düz metin saklanan kayıtlara yazılmaz.
+function sanitizeQuestionPayload(input, { keepKey = false } = {}) {
   if (!input || typeof input !== 'object') {
     throw new PacketError('invalid_packet', 'Geçersiz soru paketi verisi.');
   }
@@ -189,8 +191,15 @@ function sanitizeQuestionPayload(input) {
       sanitizeText(choice, 'question.choice')
     );
 
-    // Yalnızca soru metni ve seçenekler dahil edilir; cevap anahtarı asla eklenmez.
-    return { id, text, choices };
+    const clean = { id, text, choices };
+
+    if (keepKey && Number.isInteger(question.key) && question.key >= 0 && question.key < choices.length) {
+      clean.key = question.key;
+      const note = String(question.note ?? '').trim().slice(0, 600);
+      if (note) clean.note = note;
+    }
+
+    return clean;
   });
 
   return {
@@ -505,7 +514,7 @@ export async function encodeLevelPacket(input, options = {}) {
 }
 
 export async function encodeQuestionPacket(input, options = {}) {
-  const payload = sanitizeQuestionPayload(input);
+  const payload = sanitizeQuestionPayload(input, { keepKey: Boolean(options?.passcode) });
   return encodePacket(LEVEL_PREFIX.questions, payload, options);
 }
 
@@ -555,7 +564,7 @@ export async function decodePacket(token, options = {}) {
   assertNoForbiddenKeys(parsed);
 
   if (parts.prefix === LEVEL_PREFIX.questions) {
-    const clean = sanitizeQuestionPayload(parsed);
+    const clean = sanitizeQuestionPayload(parsed, { keepKey: parts.encrypted });
 
     return {
       format: parts.format,

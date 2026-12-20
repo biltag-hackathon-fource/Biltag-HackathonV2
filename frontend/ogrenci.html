@@ -531,6 +531,16 @@
               autocomplete="off" novalidate>
           <div id="questions"></div>
 
+          <fieldset id="offline-identity" class="identity-fields" hidden>
+            <legend>Sonucun öğretmenine gönderilsin</legend>
+            <label class="form-field">Öğrenci numarası
+              <input id="offline-student-no" class="input" type="text" inputmode="numeric" maxlength="12" autocomplete="off">
+            </label>
+            <label class="form-field">Ad soyad
+              <input id="offline-student-name" class="input" type="text" maxlength="60" autocomplete="off">
+            </label>
+          </fieldset>
+
           <div id="quiz-message" role="alert" aria-atomic="true"></div>
 
           <div class="actions-row">
@@ -562,6 +572,8 @@
             </div>
           </div>
         </div>
+
+        <p id="sync-status" class="muted" role="status" aria-live="polite" hidden></p>
 
         <div id="review-area" hidden>
           <div class="alert alert-warning">
@@ -597,6 +609,12 @@
           </button>
         </div>
       </div>
+    </section>
+
+    <section id="cards-section" class="card stack" aria-labelledby="cards-title" hidden>
+      <h2 class="section-title" id="cards-title" tabindex="-1">Bilgi Kartlarım</h2>
+      <p class="muted">Yanlış yaptığın sorulardan hazırlandı. Konuyu anlayınca kartı kaldırabilirsin.</p>
+      <ul id="cards-list" class="cards-list"></ul>
     </section>
 
     <noscript>

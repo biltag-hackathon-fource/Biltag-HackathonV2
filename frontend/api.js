@@ -675,6 +675,19 @@ export function resetStudentDemoSession() {
   clearStoredStudentProfile();
 }
 
+// Çevrimdışı çözülen soru paketinin sonucu. Öğrenci cihazı bağlantı gelince çağırır.
+export function sendOfflineResult(result) {
+  return request('offline-results', {
+    ...jsonRequest('POST', result),
+    signal: AbortSignal.timeout(10000)
+  });
+}
+
+export async function listIncomingResults() {
+  const data = await teacherRequest('offline-results', { method: 'GET' });
+  return Array.isArray(data?.results) ? data.results : [];
+}
+
 export async function checkHealth() {
   return request('health', { method: 'GET' });
 }

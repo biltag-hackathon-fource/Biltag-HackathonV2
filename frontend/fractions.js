@@ -96,6 +96,21 @@ function readTerm(text) {
   return term
 }
 
+// Tahta metni cümle veya birden fazla satır olabilir ("Toplayalım: 1/2 + 1/4 = 3/4").
+// Cihazda üretimde ilk kesir toplama işlemini ayıklar; bulamazsa null döner.
+const TERM = String.raw`(?:\d+\s+)?\d+\s*[/⁄]\s*\d+`
+const EXPRESSION = new RegExp(`${TERM}(?:\\s*\\+\\s*${TERM})+(?:\\s*=\\s*(?:${TERM}|\\d+))?`)
+
+export function findExpression(input) {
+  return normalizeMath(String(input)).match(EXPRESSION)?.[0] ?? null
+}
+
+// Metinde birden fazla farklı işlem varsa hepsini sırayla verir (öğretmen hangisini seçeceğine karar verir).
+export function findExpressions(input) {
+  const all = normalizeMath(String(input)).match(new RegExp(EXPRESSION.source, 'g')) ?? []
+  return [...new Set(all.map(item => item.replace(/\s+/g, ' ').trim()))]
+}
+
 export function createPractice(input) {
   const text = normalizeMath(input.trim()).replace(/\s*[/⁄]\s*/g, '/')
   if (!text) throw new RangeError('Önce bir kesir toplama işlemi yaz veya örneklerden birini seç.')

@@ -51,6 +51,7 @@ function setup(onClose) {
 
 function questionEditor() {
   const container = get('questions');
+  let rowCounter = 0;
   function numberRows() {
     [...container.children].forEach((row, i) => {
       row.querySelector('legend').textContent = (i + 1) + '. soru';
@@ -59,12 +60,18 @@ function questionEditor() {
   }
   function add() {
     const row = get('template').content.firstElementChild.cloneNode(true);
+    const group = 'nearby-key-' + (rowCounter += 1);
     for (const letter of 'ABCD') {
       const label = document.createElement('label');
       const input = document.createElement('input');
       input.className = 'input';
       input.placeholder = 'AB'.includes(letter) ? 'Seçenek' : 'İsteğe bağlı';
-      label.append(letter, input);
+      const pick = document.createElement('input');
+      pick.type = 'radio';
+      pick.name = group;
+      pick.value = String('ABCD'.indexOf(letter));
+      pick.setAttribute('aria-label', letter + ' seçeneği doğru cevap');
+      label.append(pick, letter, input);
       row.querySelector('.nearby-choices').append(label);
     }
     row.querySelector('button').onclick = () => { row.remove(); numberRows(); };
@@ -77,13 +84,18 @@ function questionEditor() {
 
   return () => [...container.children].map((row, i) => {
     const text = row.querySelector('textarea').value.trim();
-    const values = [...row.querySelectorAll('input')].map(field => field.value.trim());
+    const values = [...row.querySelectorAll('.nearby-choices input.input')].map(field => field.value.trim());
     const choices = values.filter(Boolean);
     if (!text || !values[0] || !values[1] || (!values[2] && values[3])) {
       throw new Error((i + 1) + '. sorunun metnini ve A’dan başlayarak en az iki seçeneği doldurun.');
     }
     if (new Set(choices).size !== choices.length) throw new Error((i + 1) + '. soruda aynı seçenek tekrar ediyor.');
-    return { id: 'q' + (i + 1), text, choices };
+    const picked = row.querySelector('.nearby-choices input[type="radio"]:checked');
+    const key = picked ? Number(picked.value) : -1;
+    if (key < 0 || !values[key]) {
+      throw new Error((i + 1) + '. soruda doğru seçeneği işaretleyin. Öğrencinin sonucu bu seçeneğe göre hesaplanır.');
+    }
+    return { id: 'q' + (i + 1), text, choices, key, note: row.querySelector('.nearby-note').value.trim() };
   });
 }
 
@@ -98,13 +110,26 @@ export function setupNearbyTeacher(readNote) {
   const custom = () => level.value === 'custom';
   let busy = false;
 
+  const EMPTY_LEVEL = 'Bu düzeyin anlatımı henüz yok. Önce “3 Düzey Oluştur” veya “Cihazda Oluştur” ile anlatımları hazırlayın.';
+
+  // Düzeyleri devre dışı bırakmak yerine her seçilebilir kalır; boş olanın yanına not düşülür.
+  // Her yenilemede yeniden hesaplanır, böylece diyalog açıkken de güncel kalır.
+  function labelLevels() {
+    for (const option of level.options) {
+      if (option.value === 'custom') continue;
+      option.dataset.label ??= option.textContent;
+      option.textContent = option.dataset.label + (readNote(option.value).material ? '' : ' (henüz yok)');
+    }
+  }
+
   function refresh() {
+    labelLevels();
     get('note').hidden = quiz();
     get('quiz').hidden = !quiz();
     get('send').textContent = quiz() ? 'Soru paketini gönder' : 'Notu gönder';
     get('custom').hidden = !custom();
     get('preview').hidden = custom();
-    get('preview').textContent = custom() ? '' : readNote(level.value).material;
+    get('preview').textContent = custom() ? '' : readNote(level.value).material || EMPTY_LEVEL;
     get('example').hidden = Boolean(get('material').value.trim());
     status('');
   }
@@ -124,10 +149,7 @@ export function setupNearbyTeacher(readNote) {
     trigger.onclick = () => {
       if (busy) return;
       const available = ['standard', 'basic', 'advanced'].filter(key => readNote(key).material);
-      for (const option of level.options) {
-        option.disabled = option.value !== 'custom' && !available.includes(option.value);
-      }
-      if (level.selectedOptions[0]?.disabled || (custom() && !get('material').value.trim())) {
+      if (!available.includes(level.value) && (!custom() || !get('material').value.trim())) {
         level.value = available[0] || 'custom';
       }
       refresh();

@@ -100,7 +100,9 @@
         <fieldset class="nearby-question">
           <legend></legend>
           <label class="form-field">Soru metni<textarea class="textarea" rows="2"></textarea></label>
+          <p class="muted nearby-hint">Doğru seçeneğin yanındaki daireyi işaretleyin.</p>
           <div class="nearby-choices"></div>
+          <label class="form-field">Yanlış yapana gösterilecek açıklama (isteğe bağlı)<input class="input nearby-note" type="text" maxlength="600" placeholder="Örn. Önce paydaları eşitleyin."></label>
           <button class="btn btn-ghost btn-sm" type="button">Soruyu kaldır</button>
         </fieldset>
       </template>
@@ -233,6 +235,13 @@
 
           <div id="review-warning" class="alert alert-warning hidden" role="alert" aria-atomic="true">
             Metni kontrol edin veya elle yazın
+          </div>
+
+          <div id="board-feedback" class="alert alert-danger hidden" role="alert" aria-atomic="true"></div>
+
+          <div id="operation-picker" class="stack hidden">
+            <p id="operation-picker-title" class="form-label"></p>
+            <div id="operation-options" class="actions-row"></div>
           </div>
 
           <div id="sample-warning" class="alert alert-info hidden" role="status" aria-live="polite" aria-atomic="true">
@@ -555,6 +564,18 @@
           </a>
         </div>
       </div>
+    </section>
+
+    <section id="inbox-section" class="card stack" aria-labelledby="inbox-title">
+      <div class="card-header">
+        <div class="stack">
+          <h2 id="inbox-title" class="section-title">Gelen Çevrimdışı Sonuçlar</h2>
+          <p class="muted">Öğrenci internetsiz çözdüğü soruların sonucunu bağlantı gelince buraya gönderir.</p>
+        </div>
+        <button id="inbox-refresh" class="btn btn-secondary btn-sm" type="button">Yenile</button>
+      </div>
+      <p id="inbox-status" class="muted" role="status"></p>
+      <ul id="inbox-list" class="inbox-list"></ul>
     </section>
   </main>
 

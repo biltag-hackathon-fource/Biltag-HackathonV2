@@ -10,7 +10,9 @@ Her iki telefona da **Tek Tahta** (`org.tektahta.app`, sürüm 1.2) kurulur. Ayr
 4. Öğrenci Ekranı'nda **Materyali bul** seçin. İstenen Android izinlerini verin. İki cihazda da aynı eşleştirme numarasını görürseniz bağlantıyı onaylayın.
 5. Öğrenci ders şifresini girip **Materyali aç** seçer. Şifreli paket cihazda saklanır. **Çevrimdışı Paketlere Dön** ile kayıtlı paketi yeniden açabilirsiniz.
 
-Her aktarım bir öğrenciye tek bir şifreli not veya soru paketi gönderir. Paket boyutu en fazla 32 KiB olabilir. Çevrimdışı sorularda seçimler mevcut ekranda kalır, puanlanmaz ve sınıf özetine eklenmez. Çevrimiçi sınavlar ve sınıf raporu mevcut sunucuyu kullanır.
+Her aktarım bir öğrenciye tek bir şifreli not veya soru paketi gönderir. Paket boyutu en fazla 32 KiB olabilir. Soru hazırlarken her sorunun doğru seçeneğini işaretleyin; isterseniz yanlış yapana gösterilecek kısa bir açıklama yazın. Doğru seçenek ve açıklama yalnızca şifreli pakette, ders şifresiyle birlikte öğrenciye ulaşır.
+
+Öğrenci soruları internetsiz çözer, adını ve numarasını yazıp gönderir. Puan cihazda hesaplanır ve sonuç cihazda saklanır. Bağlantı gelince (uygulama açılışında, internet geri geldiğinde ve her 30 saniyede) sonuç öğretmenin sunucusuna otomatik gider; öğretmen ekranındaki **Gelen Çevrimdışı Sonuçlar** bölümünde görünür. Her yanlış için öğrencinin **Bilgi Kartlarım** bölümünde bir kart oluşur; aynı soru tekrar yanlış olursa kart çoğalmaz, sayacı artar. İlk prototip tek öğretmen ve tek öğrenci içindir; çok öğrencili eşzamanlı gönderim sonraya bırakıldı. Çevrimiçi sınavlar ve sınıf raporu mevcut sunucuyu kullanır.
 
 ## Android derlemesi
 
