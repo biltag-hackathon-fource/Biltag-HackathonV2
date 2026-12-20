@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "outputDirectory": "frontend",
+  "functions": {
+    "api/[...route].js": {
+      "maxDuration": 60,
+      "memory": 1024,
+      "includeFiles": "{database/**,education/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/[...route]" }
+  ]
+}

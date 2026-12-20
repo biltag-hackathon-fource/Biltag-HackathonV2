@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="tek-tahta-api-base" content="https://tek-tahta-demo.vercel.app">
   <meta name="description" content="Ders ve konu seçin, tahta içeriğinizi üç farklı öğrenme düzeyine uyarlayın ve öğrencilerinizin bireysel ilerlemesini takip edin.">
   <title>Öğretmen Tahtası | Tek Tahta, Farklı Öğrenme</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23183D32'/%3E%3Cpath d='M7 22V10h18v12M16 22v4M11 26h10' stroke='%23fff' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -353,6 +355,50 @@
           </svg>
           Dersi Yayımla
         </button>
+      </div>
+
+      <div id="offline-broadcast-panel" class="packet-box hidden">
+        <div class="card-header">
+          <div class="stack">
+            <h3 id="offline-broadcast-title">İnternetsiz Sınıf Paylaşımı (TT1)</h3>
+            <p class="muted">
+              Telefonunuzun hotspot (kişisel erişim noktası) özelliğini açıp aşağıdaki düğmeye basın. Öğrenciler aynı Wi-Fi ağına bağlandığında kendi düzeylerindeki paketi otomatik indirebilir.
+            </p>
+          </div>
+          <span id="broadcast-status-badge" class="badge badge-neutral" aria-live="polite">Kapalı</span>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label" for="packet-passcode-input">İsteğe bağlı sınıf şifresi (TT1E)</label>
+          <input
+            id="packet-passcode-input"
+            class="input"
+            type="text"
+            minlength="4"
+            maxlength="32"
+            placeholder="Örn. sinif5A (boş bırakılırsa şifresiz TT1 paketi oluşturulur)"
+            aria-describedby="packet-passcode-help"
+            autocomplete="off"
+          >
+          <p id="packet-passcode-help" class="form-hint">
+            Boş bırakırsanız standart <strong>TT1</strong>, 4–32 karakter girerseniz şifreli <strong>TT1E</strong> paketi üretilir.
+          </p>
+        </div>
+
+        <div class="actions-row">
+          <button id="broadcast-offline-btn" class="btn btn-primary hidden" type="button">
+            Sınıfa Çevrimdışı Yayınla
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-packet="basic" aria-label="Temel düzey çevrimdışı TT1-T paketini kopyala">
+            TT1-T Kopyala
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-packet="standard" aria-label="Standart düzey çevrimdışı TT1-S paketini kopyala">
+            TT1-S Kopyala
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-packet="advanced" aria-label="İleri düzey çevrimdışı TT1-I paketini kopyala">
+            TT1-I Kopyala
+          </button>
+        </div>
       </div>
 
       <div id="share-panel" class="stack hidden">

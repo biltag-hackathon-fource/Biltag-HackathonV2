@@ -7,3 +7,14 @@ node_modules/
 *.db-wal
 *.db-shm
 *.sqlite
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+ios/App/Pods/
+ios/App/build/
+android/keystore.properties
+android/*.jks
+android/*.keystore
+.vercel
+.env*

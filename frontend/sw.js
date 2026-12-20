@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tek-tahta-v2';
+const CACHE_NAME = 'tek-tahta-v3';
 
 const STATIC_ASSETS = [
   './',
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   './sinif-ozeti.html',
   './style.css',
   './api.js',
+  './packet.js',
   './speech.js',
   './app.js',
   './ogrenci.js',

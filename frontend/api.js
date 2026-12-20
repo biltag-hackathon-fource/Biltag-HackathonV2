@@ -1,6 +1,9 @@
 export const API_MODE = 'api';
 
 const STUDENT_PROFILE_KEY = 'tek_tahta_student_v1';
+const SERVER_URL_KEY = 'tek_tahta_server_url_v1';
+const NATIVE_SESSION_KEY = 'tek_tahta_native_session_v1';
+const SERVER_PROBE_TIMEOUT_MS = 2500;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
@@ -10,8 +13,478 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 
 let teacherSessionPromise = null;
+let nativeSessionCookie = '';
 let memoryStudentProfile = null;
+let memoryServerUrl = '';
 let useMemoryStorage = false;
+
+function getNativeSessionCookie() {
+  try {
+    const stored = globalThis.sessionStorage?.getItem(NATIVE_SESSION_KEY);
+    if (typeof stored === 'string' && stored.startsWith('tahta_session=')) {
+      nativeSessionCookie = stored;
+      return stored;
+    }
+    if (stored === null) {
+      return nativeSessionCookie;
+    }
+  } catch {
+    // sessionStorage kullanılamıyorsa bellek içi kopyaya düşülür.
+  }
+
+  return nativeSessionCookie;
+}
+
+function setNativeSessionCookie(value) {
+  nativeSessionCookie = value ? String(value) : '';
+
+  try {
+    if (nativeSessionCookie) {
+      globalThis.sessionStorage?.setItem(NATIVE_SESSION_KEY, nativeSessionCookie);
+    } else {
+      globalThis.sessionStorage?.removeItem(NATIVE_SESSION_KEY);
+    }
+  } catch {
+    // sessionStorage kullanılamıyorsa yalnızca bellekte tutulur.
+  }
+}
+
+export function isNativeMobile() {
+  return Boolean(globalThis.Capacitor?.isNativePlatform?.());
+}
+
+function getNativeHttpPlugin() {
+  if (!isNativeMobile()) {
+    return null;
+  }
+
+  const plugin = globalThis.Capacitor?.Plugins?.CapacitorHttp;
+  return plugin && typeof plugin.request === 'function' ? plugin : null;
+}
+
+function extractSessionCookie(headers) {
+  if (!headers || typeof headers !== 'object') {
+    return;
+  }
+
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== 'set-cookie') {
+      continue;
+    }
+
+    const entries = Array.isArray(value) ? value : [value];
+
+    for (const entry of entries) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+
+      const match = /(?:^|,\s*)tahta_session=([^;\s]*)/i.exec(entry);
+
+      if (!match) {
+        continue;
+      }
+
+      setNativeSessionCookie(match[1] ? `tahta_session=${match[1]}` : '');
+    }
+  }
+}
+
+async function fileToBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+
+  return btoa(binary);
+}
+
+function parseNativePayload(raw) {
+  if (raw === null || raw === undefined) {
+    return { parsed: null, ok: false };
+  }
+
+  if (typeof raw === 'object') {
+    return { parsed: raw, ok: true };
+  }
+
+  if (typeof raw === 'string') {
+    try {
+      return { parsed: JSON.parse(raw), ok: true };
+    } catch {
+      return { parsed: null, ok: false };
+    }
+  }
+
+  return { parsed: null, ok: false };
+}
+
+async function nativeRequest(nativeHttp, url, options = {}, teacherRequest = false) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const headers = { ...(options.headers || {}) };
+
+  const activeCookie = getNativeSessionCookie();
+  if (activeCookie && !Object.keys(headers).some(k => k.toLowerCase() === 'cookie')) {
+    headers.Cookie = activeCookie;
+  }
+
+  let data;
+
+  if (options.body !== undefined && options.body !== null) {
+    if (typeof options.body === 'string') {
+      try {
+        data = JSON.parse(options.body);
+      } catch {
+        data = options.body;
+      }
+    } else {
+      data = options.body;
+    }
+  }
+
+  let response;
+
+  try {
+    response = await nativeHttp.request({
+      url,
+      method,
+      headers,
+      ...(data !== undefined ? { data } : {}),
+      connectTimeout: 10000,
+      readTimeout: 65000,
+      responseType: 'json'
+    });
+  } catch {
+    throw new ApiError(
+      'network_error',
+      'Sunucuya ulaşılamadı. Bağlantıyı kontrol edin.'
+    );
+  }
+
+  extractSessionCookie(response?.headers);
+
+  const status = Number(response?.status) || 0;
+  const httpOk = status >= 200 && status < 300;
+
+  if (teacherRequest && status === 401) {
+    teacherSessionPromise = null;
+    setNativeSessionCookie('');
+  }
+
+  const { parsed, ok } = parseNativePayload(response?.data);
+
+  if (!httpOk) {
+    throw new ApiError(
+      parsed?.code || 'internal_error',
+      parsed?.error || 'İşlem tamamlanamadı.'
+    );
+  }
+
+  if (!ok) {
+    throw new ApiError('internal_error', 'İşlem tamamlanamadı.');
+  }
+
+  return parsed;
+}
+
+function normalizeServerUrl(value) {
+  const raw = String(value ?? '').trim();
+
+  if (!raw) {
+    return '';
+  }
+
+  let parsed;
+
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ApiError(
+      'invalid_server_url',
+      'Geçerli bir sunucu adresi girin (ör. http://192.168.43.1:3000).'
+    );
+  }
+
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new ApiError(
+      'invalid_server_url',
+      'Sunucu adresi http:// veya https:// ile başlamalıdır.'
+    );
+  }
+
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${pathname}`;
+}
+
+function getDefaultMetaApiBaseUrl() {
+  try {
+    const meta = globalThis.document?.querySelector?.('meta[name="tek-tahta-api-base"]');
+    const content = String(meta?.getAttribute?.('content') ?? '').trim();
+    return content ? normalizeServerUrl(content) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function getApiBaseUrl() {
+  const defaultMeta = getDefaultMetaApiBaseUrl();
+
+  if (isNativeMobile() && defaultMeta) {
+    return defaultMeta;
+  }
+
+  if (useMemoryStorage) {
+    return memoryServerUrl || defaultMeta;
+  }
+
+  try {
+    const raw = localStorage.getItem(SERVER_URL_KEY);
+
+    if (!raw) {
+      memoryServerUrl = '';
+      return defaultMeta;
+    }
+
+    memoryServerUrl = normalizeServerUrl(raw);
+    return memoryServerUrl || defaultMeta;
+  } catch {
+    useMemoryStorage = true;
+    return memoryServerUrl || defaultMeta;
+  }
+}
+
+export function setApiBaseUrl(url) {
+  const normalized = normalizeServerUrl(url);
+  memoryServerUrl = normalized;
+  teacherSessionPromise = null;
+  setNativeSessionCookie('');
+
+  if (useMemoryStorage) {
+    return normalized;
+  }
+
+  try {
+    if (normalized) {
+      localStorage.setItem(SERVER_URL_KEY, normalized);
+    } else {
+      localStorage.removeItem(SERVER_URL_KEY);
+    }
+  } catch {
+    useMemoryStorage = true;
+  }
+
+  return normalized;
+}
+
+export function clearApiBaseUrl() {
+  memoryServerUrl = '';
+  teacherSessionPromise = null;
+  setNativeSessionCookie('');
+
+  try {
+    localStorage.removeItem(SERVER_URL_KEY);
+    useMemoryStorage = false;
+  } catch {
+    useMemoryStorage = true;
+  }
+}
+
+export function isOfflineShareSupported() {
+  const plugin = isNativeMobile() ? globalThis.Capacitor?.Plugins?.TekTahtaShare : null;
+  return Boolean(plugin && typeof plugin.startBroadcast === 'function');
+}
+
+function getOfflineSharePlugin() {
+  const plugin = isNativeMobile() ? globalThis.Capacitor?.Plugins?.TekTahtaShare : null;
+  return plugin && typeof plugin.startBroadcast === 'function' ? plugin : null;
+}
+
+export async function startOfflineBroadcast({ title = '', packets = [] } = {}) {
+  const plugin = getOfflineSharePlugin();
+
+  if (!plugin) {
+    throw new ApiError(
+      'offline_share_unsupported',
+      'Doğrudan sınıf yayını yalnızca mobil uygulamada desteklenir.'
+    );
+  }
+
+  return plugin.startBroadcast({ title: String(title ?? '').trim(), packets });
+}
+
+export async function stopOfflineBroadcast() {
+  const plugin = getOfflineSharePlugin();
+
+  if (!plugin || typeof plugin.stopBroadcast !== 'function') {
+    return { running: false };
+  }
+
+  return plugin.stopBroadcast();
+}
+
+async function fetchOfflinePacketsFromCandidate(candidateUrl) {
+  const target = `${candidateUrl}/packets`;
+  const nativeHttp = getNativeHttpPlugin();
+
+  if (nativeHttp) {
+    try {
+      const response = await nativeHttp.request({
+        url: target,
+        method: 'GET',
+        connectTimeout: SERVER_PROBE_TIMEOUT_MS,
+        readTimeout: SERVER_PROBE_TIMEOUT_MS,
+        responseType: 'json'
+      });
+
+      if ((Number(response?.status) || 0) < 200 || (Number(response?.status) || 0) >= 300) {
+        return null;
+      }
+
+      const { parsed, ok } = parseNativePayload(response?.data);
+      if (!ok || parsed?.ok !== true || !Array.isArray(parsed.packets) || parsed.packets.length === 0) {
+        return null;
+      }
+
+      return {
+        sourceUrl: candidateUrl,
+        title: String(parsed.title ?? '').trim(),
+        packets: parsed.packets
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), SERVER_PROBE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(target, { method: 'GET', signal: controller.signal });
+    if (!response.ok) {
+      return null;
+    }
+
+    const parsed = await response.json();
+    if (parsed?.ok !== true || !Array.isArray(parsed.packets) || parsed.packets.length === 0) {
+      return null;
+    }
+
+    return {
+      sourceUrl: candidateUrl,
+      title: String(parsed.title ?? '').trim(),
+      packets: parsed.packets
+    };
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function discoverOfflinePackets() {
+  const candidates = [];
+  const plugin = getOfflineSharePlugin();
+
+  if (plugin && typeof plugin.getGatewayIp === 'function') {
+    try {
+      const info = await plugin.getGatewayIp();
+      const gw = String(info?.gatewayIp ?? '').trim();
+      const port = Number(info?.port) || 3847;
+      if (gw && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(gw)) {
+        candidates.push(`http://${gw}:${port}`);
+      }
+    } catch {
+      // Varsayılan hotspot adresleriyle devam edilir.
+    }
+  }
+
+  for (const fallback of [
+    'http://192.168.43.1:3847',
+    'http://172.20.10.1:3847',
+    'http://192.168.137.1:3847',
+    'http://10.0.2.2:3847'
+  ]) {
+    if (!candidates.includes(fallback)) {
+      candidates.push(fallback);
+    }
+  }
+
+  const results = await Promise.all(
+    candidates.map(url => fetchOfflinePacketsFromCandidate(url))
+  );
+
+  const found = results.find(Boolean);
+
+  if (!found) {
+    throw new ApiError(
+      'offline_broadcast_not_found',
+      'Sınıfta açık bir ders yayını bulunamadı. Öğretmeninin açtığı Wi-Fi ağına bağlı olduğundan emin ol veya ders kodunu elle gir.'
+    );
+  }
+
+  return found;
+}
+
+export async function probeServerUrl(url) {
+  let normalized;
+
+  try {
+    normalized = normalizeServerUrl(url);
+  } catch {
+    return false;
+  }
+
+  if (!normalized) {
+    return false;
+  }
+
+  const nativeHttp = getNativeHttpPlugin();
+
+  if (nativeHttp) {
+    try {
+      const response = await nativeHttp.request({
+        url: `${normalized}/api/health`,
+        method: 'GET',
+        connectTimeout: SERVER_PROBE_TIMEOUT_MS,
+        readTimeout: SERVER_PROBE_TIMEOUT_MS,
+        responseType: 'json'
+      });
+
+      if ((Number(response?.status) || 0) < 200 || (Number(response?.status) || 0) >= 300) {
+        return false;
+      }
+
+      const { parsed, ok } = parseNativePayload(response?.data);
+      return Boolean(ok && parsed?.ok === true);
+    } catch {
+      return false;
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), SERVER_PROBE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${normalized}/api/health`, {
+      method: 'GET',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      return false;
+    }
+
+    const data = await response.json();
+    return Boolean(data?.ok === true);
+  } catch {
+    return false;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
 
 export class ApiError extends Error {
   constructor(code, message = code) {
@@ -22,12 +495,28 @@ export class ApiError extends Error {
 }
 
 async function request(path, options = {}, teacherRequest = false) {
+  const baseUrl = getApiBaseUrl();
+
+  if (isNativeMobile() && !baseUrl) {
+    throw new ApiError(
+      'server_not_configured',
+      'Sunucu adresi ayarlı değil. Yerel sınıf sunucusunun adresini girin.'
+    );
+  }
+
+  const url = baseUrl ? `${baseUrl}/api/${path}` : `/api/${path}`;
+  const nativeHttp = getNativeHttpPlugin();
+
+  if (nativeHttp) {
+    return nativeRequest(nativeHttp, url, options, teacherRequest);
+  }
+
   let response;
 
   try {
-    response = await fetch(`/api/${path}`, {
+    response = await fetch(url, {
       ...options,
-      credentials: 'same-origin'
+      credentials: baseUrl ? 'include' : 'same-origin'
     });
   } catch {
     throw new ApiError(
@@ -229,13 +718,28 @@ export async function extractBoardTextFromImage(file) {
     );
   }
 
-  const data = await teacherRequest('board/read', {
-    method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream'
-    },
-    body: file
-  });
+  const nativeHttp = getNativeHttpPlugin();
+
+  let data;
+
+  if (nativeHttp) {
+    const base64 = await fileToBase64(file);
+    data = await teacherRequest(
+      'board/read',
+      jsonRequest('POST', {
+        image: base64,
+        mimeType: file.type || 'image/jpeg'
+      })
+    );
+  } else {
+    data = await teacherRequest('board/read', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream'
+      },
+      body: file
+    });
+  }
 
   return {
     text: data.text ?? '',

@@ -1,0 +1,9 @@
+{
+  "appId": "org.tektahta.app",
+  "appName": "Tek Tahta",
+  "webDir": "frontend",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

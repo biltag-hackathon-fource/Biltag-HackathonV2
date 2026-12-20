@@ -1,0 +1,15 @@
+node_modules
+.git
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+android
+ios
+capacitor.config.json
+.idea
+tests
+docs

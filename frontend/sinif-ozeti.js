@@ -3,7 +3,9 @@ import {
   listLessons,
   getSummary,
   getStudentDetails,
-  seedSampleLesson
+  seedSampleLesson,
+  getApiBaseUrl,
+  isNativeMobile
 } from './api.js';
 
 const byId = id => document.getElementById(id);
@@ -1015,11 +1017,24 @@ function handleRetry() {
   }
 }
 
+function updateModeBadge() {
+  elements.modeBadge.textContent = isNativeMobile() && !getApiBaseUrl()
+    ? 'Çevrimdışı'
+    : 'Canlı Bağlantı';
+}
+
 function registerServiceWorker() {
   if (
     !('serviceWorker' in navigator) ||
     !['http:', 'https:'].includes(window.location.protocol)
   ) {
+    return;
+  }
+
+  if (isNativeMobile()) {
+    navigator.serviceWorker.getRegistrations()
+      .then(registrations => Promise.all(registrations.map(reg => reg.unregister())))
+      .catch(() => {});
     return;
   }
 
@@ -1029,7 +1044,7 @@ function registerServiceWorker() {
 }
 
 function initialize() {
-  elements.modeBadge.textContent = 'Canlı Bağlantı';
+  updateModeBadge();
   elements.demoControls.hidden = API_MODE === 'api';
 
   elements.noLessonsCard.hidden = true;
@@ -1045,6 +1060,14 @@ function initialize() {
   elements.retryButton.addEventListener('click', handleRetry);
   elements.toggleDetailsButton.addEventListener('click', handleDetailsToggle);
   elements.seedButton.addEventListener('click', handleSeedSampleLesson);
+
+  if (isNativeMobile() && !getApiBaseUrl()) {
+    elements.loadingAlert.hidden = true;
+    elements.summaryStatus.textContent = 'Sınıf özeti için öğretmen sunucusu bağlantısı gereklidir.';
+    elements.lessonTitle.textContent = 'Çevrimiçi bağlantı bekleniyor';
+    registerServiceWorker();
+    return;
+  }
 
   void loadLessonCatalog();
 

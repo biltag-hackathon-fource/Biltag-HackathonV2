@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="tek-tahta-api-base" content="https://tek-tahta-demo.vercel.app">
   <meta name="theme-color" content="#1E5643">
   <title>Öğrenci Ekranı | Tek Tahta</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23183D32'/%3E%3Cpath d='M7 22V10h18v12M16 22v4M11 26h10' stroke='%23fff' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./ogrenci.js"></script>
 </head>
@@ -72,13 +74,101 @@
     <section id="missing-lesson-section" class="card stack"
              aria-labelledby="missing-lesson-title" hidden>
       <h2 class="section-title" id="missing-lesson-title" tabindex="-1">
-        Ders bağlantısı gerekli
+        Dersine Hemen Katıl
       </h2>
-      <p>Derse katılmak için öğretmeninin paylaştığı bağlantıyı aç.</p>
-      <div class="actions-row">
-        <a class="btn btn-primary" href="./index.html">
-          Öğretmen Tahtasına Git
-        </a>
+      <p>
+        Aşağıdan düzeyini seçip sınıf ağındaki dersi otomatik bulabilir veya cihazındaki kayıtlı dersleri açabilirsin.
+      </p>
+    </section>
+
+    <section id="packet-section" class="card stack"
+             aria-labelledby="packet-title" hidden>
+      <div class="card-header">
+        <div class="stack">
+          <h2 class="section-title" id="packet-title" tabindex="-1">
+            Sınıftaki Dersi Bul (İnternetsiz)
+          </h2>
+          <p class="muted">
+            Öğretmeninin açtığı sınıf Wi-Fi ağına bağlıysan düzeyini seç ve düğmeye bas; sana uygun ders otomatik iner ve telefonunda açılır.
+          </p>
+        </div>
+      </div>
+
+      <div class="packet-box">
+        <fieldset class="stack" style="gap: .75rem;">
+          <legend class="form-label">Düzeyini seç</legend>
+          <div class="choice-list">
+            <label class="choice-option" for="pull-level-basic">
+              <input id="pull-level-basic" type="radio" name="pullLevel" value="basic">
+              <span><strong>Temel</strong> — Adım adım anlatım</span>
+            </label>
+            <label class="choice-option is-selected" for="pull-level-standard">
+              <input id="pull-level-standard" type="radio" name="pullLevel" value="standard" checked>
+              <span><strong>Standart</strong> — Sınıf düzeyine uygun</span>
+            </label>
+            <label class="choice-option" for="pull-level-advanced">
+              <input id="pull-level-advanced" type="radio" name="pullLevel" value="advanced">
+              <span><strong>İleri</strong> — Derinleştirici anlatım</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <p id="pull-status" class="audio-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+
+        <div class="actions-row">
+          <button id="pull-offline-btn" class="btn btn-primary" type="button">
+            Sınıftaki Dersi Bul ve Aç
+          </button>
+        </div>
+      </div>
+
+      <details id="manual-packet-details" class="server-config">
+        <summary>Ders Kodu (TT1) ile Elle Aç</summary>
+        <div class="server-config-body">
+          <div class="form-field">
+            <label class="form-label" for="packet-input">Paket kodu</label>
+            <textarea
+              id="packet-input"
+              class="packet-code"
+              rows="4"
+              placeholder="TT1-T-..."
+              aria-describedby="packet-input-hint packet-error"
+              autocomplete="off"
+              spellcheck="false"
+            ></textarea>
+            <small class="form-hint" id="packet-input-hint">
+              Kod düzey ön ekiyle başlar: T (Temel), S (Standart), I (İleri).
+            </small>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label" for="packet-passcode">Sınıf şifresi (yalnızca şifreli TT1E paketler için)</label>
+            <input
+              id="packet-passcode"
+              class="input"
+              type="text"
+              maxlength="32"
+              placeholder="Paket şifreliyse öğretmeninin verdiği şifreyi yaz"
+              autocomplete="off"
+            >
+          </div>
+
+          <div id="packet-error" role="alert" aria-atomic="true"></div>
+
+          <div class="actions-row">
+            <button id="decode-packet-btn" class="btn btn-primary" type="button">
+              Paketi Çöz ve Dersi Aç
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <div class="stack">
+        <h3 id="offline-list-title">Cihazımdaki Çevrimdışı Dersler</h3>
+        <p id="offline-list-empty" class="muted">
+          Henüz bu cihazda kayıtlı çevrimdışı ders yok.
+        </p>
+        <ul id="offline-packet-list" class="offline-list" aria-labelledby="offline-list-title"></ul>
       </div>
     </section>
 
@@ -161,6 +251,10 @@
           <button class="btn btn-secondary" id="switch-student-btn"
                   type="button">
             Farklı öğrenciyle giriş yap
+          </button>
+          <button class="btn btn-ghost" id="back-to-packets-btn"
+                  type="button" hidden>
+            Çevrimdışı Paketlere Dön
           </button>
         </div>
       </div>
@@ -439,7 +533,7 @@
   </main>
 
   <footer class="site-footer">
-    <div class="container">
+    <div class="container stack">
       <p class="muted">Tek Tahta · Farklı Öğrenme</p>
       <p class="muted">
         Öğrenci numaran ve adın yalnızca öğretmeninin sınıf içindeki
